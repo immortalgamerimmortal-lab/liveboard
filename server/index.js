@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer'
 import { pbkdf2Sync, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import process from 'node:process'
 import express from 'express'
+import { all, create } from 'mathjs'
 import { Server } from 'socket.io'
 import { z } from 'zod'
 
@@ -10,6 +11,7 @@ const port = Number(process.env.PORT) || 3001
 const app = express()
 const httpServer = createServer(app)
 const io = new Server(httpServer, { cors: { origin: process.env.CLIENT_ORIGIN || '*' } })
+const math = create(all)
 const rooms = new Map()
 const accounts = new Map()
 const sessions = new Map()
@@ -74,6 +76,34 @@ const operationSchema = z.discriminatedUnion('type', [
 ])
 const cursorSchema = z.object({ x: z.number().finite().min(-10000000).max(10000000), y: z.number().finite().min(-10000000).max(10000000) })
 const timerSchema = z.object({ remaining: z.number().int().min(0).max(24 * 60 * 60), running: z.boolean() })
+const tutorInput = z.object({ question: z.string().trim().min(1).max(2000), level: z.enum(['Beginner', 'Intermediate', 'Advanced']) })
+const diagramInput = z.object({ imageData: z.string().max(5_500_000).regex(/^data:image\/(png|jpeg|webp);base64,/) })
+const tutorOutput = z.object({ hints: z.array(z.string().max(500)).min(1).max(4), steps: z.array(z.string().max(700)).min(1).max(10), answer: z.string().max(1000), practice: z.string().max(500) })
+const diagramOutput = z.object({ summary: z.string().max(300), corrections: z.array(z.object({ id: z.string().min(1).max(80), label: z.string().max(120), type: z.enum(['line', 'arrow', 'circle', 'rectangle', 'text']), x: z.number().finite().min(-10000000).max(10000000), y: z.number().finite().min(-10000000).max(10000000), endX: z.number().finite().min(-10000000).max(10000000).optional(), endY: z.number().finite().min(-10000000).max(10000000).optional(), width: z.number().finite().min(-10000000).max(10000000).optional(), height: z.number().finite().min(-10000000).max(10000000).optional(), radius: z.number().finite().min(0).max(10000000).optional(), text: z.string().max(2000).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), size: z.number().finite().min(1).max(32), fontSize: z.number().finite().min(8).max(120).optional() }).strict()).min(1).max(30) })
+
+async function requestModel(messages) {
+  const response = await fetch(process.env.AI_API_URL || 'https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.AI_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: process.env.AI_MODEL || 'gpt-4o-mini', response_format: { type: 'json_object' }, messages }),
+  })
+  const payload = await response.json()
+  if (!response.ok) throw new Error(payload.error?.message || 'The configured AI provider rejected the request')
+  const content = payload.choices?.[0]?.message?.content
+  if (!content) throw new Error('The AI provider returned an empty response')
+  return JSON.parse(content)
+}
+
+function demoTutor(question, level) {
+  const expression = question.match(/(?:calculate|evaluate|what is)\s+([\d.()+*/^\s-]+)\??$/i)?.[1]
+  if (expression) {
+    try {
+      const answer = String(math.evaluate(expression))
+      return { demo: true, hints: ['Follow the order of operations: parentheses, powers, multiplication and division, then addition and subtraction.'], steps: [`Start with ${expression.trim()}.`, 'Apply the operations in standard order.', `The result is ${answer}.`], answer, practice: 'Calculate 18 / 3 + 4^2.' }
+    } catch { /* Invalid arithmetic receives the general demo response below. */ }
+  }
+  return { demo: true, hints: ['Identify what is given and what the question asks you to find.', 'Choose a relevant definition or formula, then apply one step at a time.'], steps: [`Read the problem and name the unknown. (${level} explanation demo)`, 'Choose a rule that connects the known values to the unknown.', 'Check whether the result fits the original question.'], answer: 'Demo mode does not generate a subject-specific answer. Configure AI_API_KEY for a model-generated solution.', practice: 'What is the area of a circle with radius 4?' }
+}
 
 function getRoom(roomId) {
   if (!rooms.has(roomId)) rooms.set(roomId, { elements: [], participants: new Map(), timer: { remaining: 1500, running: false, updatedAt: Date.now() } })
@@ -138,6 +168,53 @@ app.get('/api/auth/me', (request, response) => {
 })
 
 app.get('/api/health', (_request, response) => response.json({ status: 'ok', rooms: rooms.size }))
+app.post('/api/ai/tutor', async (request, response) => {
+  const parsed = tutorInput.safeParse(request.body)
+  if (!parsed.success) return response.status(400).json({ error: 'Enter a math question and select an explanation level' })
+  if (!process.env.AI_API_KEY) return response.json(demoTutor(parsed.data.question, parsed.data.level))
+  try {
+    const result = await requestModel([
+      { role: 'system', content: `You are a careful math tutor. Explain at the ${parsed.data.level.toLowerCase()} level. Return only JSON with hints (array of up to 4 short hints that do not reveal the final result), steps (array of clear steps), answer (concise final answer), and practice (one similar question). If the question is ambiguous, say so in the steps and ask for the missing information in the answer.` },
+      { role: 'user', content: parsed.data.question },
+    ])
+    const validated = tutorOutput.safeParse(result)
+    if (!validated.success) return response.status(502).json({ error: 'The AI provider returned an unsupported explanation format' })
+    return response.json({ ...validated.data, demo: false })
+  } catch (error) {
+    return response.status(502).json({ error: error.message || 'The AI tutor request failed' })
+  }
+})
+
+app.post('/api/ai/diagram', async (request, response) => {
+  const parsed = diagramInput.safeParse(request.body)
+  if (!parsed.success) return response.status(400).json({ error: 'Could not read the board image' })
+  if (!process.env.AI_API_KEY) {
+    return response.json({
+      demo: true,
+      summary: 'Demo proposal only: handwriting recognition is not enabled.',
+      corrections: [
+        { id: randomUUID(), label: 'Triangle side AB', type: 'line', x: 320, y: 390, endX: 500, endY: 390, color: '#318b76', size: 2 },
+        { id: randomUUID(), label: 'Triangle side AC', type: 'line', x: 320, y: 390, endX: 380, endY: 250, color: '#318b76', size: 2 },
+        { id: randomUUID(), label: 'Triangle side BC', type: 'line', x: 380, y: 250, endX: 500, endY: 390, color: '#318b76', size: 2 },
+        { id: randomUUID(), label: 'Vertex label A', type: 'text', x: 305, y: 395, text: 'A', color: '#318b76', size: 2, fontSize: 18 },
+        { id: randomUUID(), label: 'Vertex label B', type: 'text', x: 495, y: 395, text: 'B', color: '#318b76', size: 2, fontSize: 18 },
+        { id: randomUUID(), label: 'Vertex label C', type: 'text', x: 375, y: 225, text: 'C', color: '#318b76', size: 2, fontSize: 18 },
+      ],
+    })
+  }
+  try {
+    const result = await requestModel([
+      { role: 'system', content: 'Inspect the math diagram image. Suggest a clean, mathematically reasonable redraw and corrected labels. Return JSON with summary and corrections. Each correction must have a unique id, label, type (line, arrow, circle, rectangle, or text), board coordinates x and y within 0..1000, color as a six-digit hex string, size 2, and any needed endX/endY, width/height, radius, text, or fontSize. Use only visible content; do not invent facts. If uncertain, preserve the sketch and explain uncertainty in summary. Keep coordinates in a 1000 by 700 board.' },
+      { role: 'user', content: [{ type: 'text', text: 'Suggest corrected editable diagram elements based on this whiteboard snapshot. Do not apply anything; the student will review proposals.' }, { type: 'image_url', image_url: { url: parsed.data.imageData, detail: 'high' } }] },
+    ])
+    const validated = diagramOutput.safeParse(result)
+    if (!validated.success) return response.status(502).json({ error: 'The AI provider returned unsupported diagram corrections' })
+    return response.json({ ...validated.data, demo: false })
+  } catch (error) {
+    return response.status(502).json({ error: error.message || 'The diagram assistant request failed' })
+  }
+})
+
 app.get('/api/rooms/:roomId', (request, response) => {
   const parsed = roomInput.safeParse({ roomId: request.params.roomId, name: 'Guest', color: '#5876dc' })
   if (!parsed.success) return response.status(400).json({ error: 'Invalid room id' })
