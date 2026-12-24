@@ -33,6 +33,7 @@ const elementSchema = z.object({
 const operationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('add'), element: elementSchema }),
   z.object({ type: z.literal('add-many'), elements: z.array(elementSchema).max(500) }),
+  z.object({ type: z.literal('update'), id: z.string().min(1).max(80), changes: z.object({ x: z.number().finite().min(-10000000).max(10000000).optional(), y: z.number().finite().min(-10000000).max(10000000).optional() }).strict() }),
   z.object({ type: z.literal('remove'), ids: z.array(z.string().min(1).max(80)).max(500) }),
   z.object({ type: z.literal('clear') }),
   z.object({ type: z.literal('replace'), elements: z.array(elementSchema).max(5000) }),
@@ -58,6 +59,7 @@ function applyOperation(elements, operation) {
     const ids = new Set(elements.map((item) => item.id))
     return [...elements, ...operation.elements.filter((item) => !ids.has(item.id))]
   }
+  if (operation.type === 'update') return elements.map((item) => item.id === operation.id ? { ...item, ...operation.changes } : item)
   if (operation.type === 'remove') {
     const ids = new Set(operation.ids)
     return elements.filter((item) => !ids.has(item.id))
