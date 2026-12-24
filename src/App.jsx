@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowDownToLine, ArrowRight, Check, ChevronDown, Circle, Clock3, Code2, Eraser, Hand, Link2, LockKeyhole, Minus, Moon, MousePointer2, PenLine, Plus, Presentation, Redo2, RotateCcw, Search, Settings2, Shapes, Square, StickyNote, Sun, TimerReset, Trash2, Type, Users, X, Zap } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, Check, ChevronDown, Circle, Clock3, Code2, Eraser, Hand, Link2, LockKeyhole, LogOut, Minus, Moon, MousePointer2, PenLine, Plus, Presentation, Redo2, RotateCcw, Search, Settings2, Shapes, Square, StickyNote, Sun, TimerReset, Trash2, Type, User, Users, X, Zap } from 'lucide-react'
 import { useBoard } from './hooks/useBoard.js'
 import { useRoom } from './hooks/useRoom.js'
 import './App.css'
@@ -51,6 +51,14 @@ function App() {
       setToast('Question added to your interview kit')
     }
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState('login')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authError, setAuthError] = useState('')
+  const [authFields, setAuthFields] = useState({ name: '', email: '', password: '' })
+  const [account, setAccount] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('liveboard-account') || 'null') } catch { return null }
+  })
   const [seconds, setSeconds] = useState(25 * 60)
   const [timerRunning, setTimerRunning] = useState(false)
   const [toast, setToast] = useState('')
@@ -107,6 +115,48 @@ function App() {
     const matchesCategory = questionCategory === 'All questions' || (questionCategory === 'System design' ? question.type === 'System design' : question.type !== 'System design')
     return matchesText && matchesCategory
   }), [questionBank, questionFilter, questionCategory])
+  const apiUrl = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:3001`
+
+  async function submitAuth(event) {
+    event.preventDefault()
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const response = await fetch(`${apiUrl}/api/auth/${authMode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(authFields),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Unable to continue')
+      localStorage.setItem('liveboard-account', JSON.stringify(data.account))
+      localStorage.setItem('liveboard-auth-token', data.token)
+      setAccount(data.account)
+      setName(data.account.name)
+      setAuthOpen(false)
+      setAuthFields({ name: '', email: '', password: '' })
+      setToast(authMode === 'signup' ? 'Account created' : 'Signed in')
+    } catch (error) {
+      setAuthError(error.message)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  async function logoutAccount() {
+    try {
+      const token = localStorage.getItem('liveboard-auth-token')
+      await fetch(`${apiUrl}/api/auth/logout`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    } catch {
+      // Local cleanup still signs the user out of this browser.
+    }
+    localStorage.removeItem('liveboard-account')
+    localStorage.removeItem('liveboard-auth-token')
+    setAccount(null)
+    setAuthOpen(false)
+    setToast('Signed out')
+  }
+
   async function shareRoom() {
     const url = new URL(location.href)
     url.searchParams.set('room', roomId)
@@ -132,7 +182,7 @@ function App() {
     {!focused && <header className="topbar">
       <div className="brand-lockup"><div className="brand-mark"><Shapes size={19} strokeWidth={2.2} /></div><span className="brand-name">liveboard</span><span className="topbar-divider" /><button className="board-name" type="button" onClick={() => { const next = window.prompt('Board title', boardTitle); if (next?.trim()) setBoardTitle(next.trim()) }}>{boardTitle} <ChevronDown size={14} /></button></div>
       <div className="room-status"><span className={`status-dot ${room.connected ? 'online' : ''}`} />{room.connected ? 'Live' : 'Local session'}<span className="status-divider" />Room {roomId}</div>
-      <div className="topbar-actions"><div className="avatar-stack" aria-label={`${room.participants.length} participants`}>{room.participants.slice(0, 3).map((person) => <span className="avatar" key={person.id} style={{ backgroundColor: person.color }} title={person.name}>{person.name.slice(0, 1)}</span>)}</div><button className="share-button" type="button" onClick={shareRoom}><Link2 size={15} /><span>Share</span></button><IconButton icon={darkMode ? Sun : Moon} label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode((value) => !value)} /><button className="profile-button" type="button" onClick={() => { const next = window.prompt('Your display name', name); if (next?.trim()) setName(next.trim()) }} title="Edit your display name">{name.slice(0, 1)}</button></div>
+      <div className="topbar-actions"><div className="avatar-stack" aria-label={`${room.participants.length} participants`}>{room.participants.slice(0, 3).map((person) => <span className="avatar" key={person.id} style={{ backgroundColor: person.color }} title={person.name}>{person.name.slice(0, 1)}</span>)}</div><button className="share-button" type="button" onClick={shareRoom}><Link2 size={15} /><span>Share</span></button><IconButton icon={darkMode ? Sun : Moon} label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode((value) => !value)} /><button className="profile-button" type="button" onClick={() => { setAuthError(''); setAuthMode(account ? 'account' : 'login'); setAuthOpen(true) }} title={account ? account.name : 'Sign up or log in'}>{account ? account.name.slice(0, 1) : <User size={15} />}</button></div>
     </header>}
     <div className="workspace">
       {!focused && <nav className="left-rail" aria-label="Workspace tools"><IconButton icon={MousePointer2} label="Board" active /><span className="rail-rule" /><IconButton icon={Users} label="Participants" onClick={() => { setSideTab('people'); setPanelOpen((value) => !value) }} /><IconButton icon={Clock3} label="Interview timer" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><IconButton icon={Code2} label="Question bank" onClick={() => { setSideTab('questions'); setPanelOpen(true) }} /><IconButton icon={LockKeyhole} label="Private notes" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><div className="rail-spacer" /><IconButton icon={Presentation} label="Focus mode" onClick={() => setFocused(true)} /><IconButton icon={Settings2} label="Settings" onClick={() => setSettingsOpen(true)} /></nav>}
@@ -164,6 +214,7 @@ function App() {
         </div>}
       </aside>}
     </div>
+    {authOpen && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAuthOpen(false) }}><section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div className="dialog-heading"><div><span className="eyebrow">LIVEBOARD ACCOUNT</span><h2 id="auth-title">{authMode === 'account' ? 'Your account' : authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h2></div><IconButton icon={X} label="Close account dialog" onClick={() => setAuthOpen(false)} /></div>{authMode === 'account' ? <><div className="account-summary"><span className="account-avatar">{account?.name?.slice(0, 1)}</span><div><strong>{account?.name}</strong><span>{account?.email}</span></div></div><button className="auth-submit auth-logout" type="button" onClick={logoutAccount}><LogOut size={15} /> Sign out</button></> : <><div className="auth-tabs" role="tablist"><button type="button" role="tab" className={authMode === 'login' ? 'selected' : ''} onClick={() => { setAuthMode('login'); setAuthError('') }}>Log in</button><button type="button" role="tab" className={authMode === 'signup' ? 'selected' : ''} onClick={() => { setAuthMode('signup'); setAuthError('') }}>Sign up</button></div><form className="auth-form" onSubmit={submitAuth}>{authMode === 'signup' && <label>Name<input value={authFields.name} onChange={(event) => setAuthFields((current) => ({ ...current, name: event.target.value }))} minLength={2} maxLength={40} required placeholder="Alex Morgan" /></label>}<label>Email<input type="email" value={authFields.email} onChange={(event) => setAuthFields((current) => ({ ...current, email: event.target.value }))} maxLength={254} required placeholder="you@example.com" /></label><label>Password<input type="password" value={authFields.password} onChange={(event) => setAuthFields((current) => ({ ...current, password: event.target.value }))} minLength={8} maxLength={128} required placeholder="At least 8 characters" /></label>{authError && <div className="auth-error">{authError}</div>}<button className="auth-submit" type="submit" disabled={authBusy}>{authBusy ? 'Please wait…' : authMode === 'signup' ? 'Create account' : 'Log in'}<ArrowRight size={15} /></button></form></>}</section></div>}
     {settingsOpen && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false) }}><section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="dialog-heading"><div><span className="eyebrow">PREFERENCES</span><h2 id="settings-title">Board settings</h2></div><IconButton icon={X} label="Close settings" onClick={() => setSettingsOpen(false)} /></div><label className="settings-field">Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={40} /></label><label className="settings-toggle"><span><strong>Dark appearance</strong><small>Use a darker canvas and panels</small></span><input type="checkbox" checked={darkMode} onChange={(event) => setDarkMode(event.target.checked)} /></label><div className="settings-room"><span>Room ID</span><strong>{roomId}</strong></div><button className="settings-done" type="button" onClick={() => setSettingsOpen(false)}>Done</button></section></div>}
     {(toast || error) && <div className="toast-message"><Check size={15} />{toast || error}</div>}
     {!focused && <span className="connection-label">{room.connected ? 'All changes synced' : 'Changes saved on this device'}</span>}

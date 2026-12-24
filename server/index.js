@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { Buffer } from 'node:buffer'
+import { pbkdf2Sync, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import process from 'node:process'
 import express from 'express'
 import { Server } from 'socket.io'
@@ -9,6 +11,37 @@ const app = express()
 const httpServer = createServer(app)
 const io = new Server(httpServer, { cors: { origin: process.env.CLIENT_ORIGIN || '*' } })
 const rooms = new Map()
+const accounts = new Map()
+const sessions = new Map()
+
+const authInput = z.object({
+  name: z.string().trim().min(2).max(40).optional(),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(8).max(128),
+})
+
+function passwordHash(password) {
+  const salt = randomBytes(16).toString('hex')
+  const hash = pbkdf2Sync(password, salt, 120000, 32, 'sha256').toString('hex')
+  return `pbkdf2$120000$${salt}$${hash}`
+}
+
+function passwordMatches(password, stored) {
+  const [algorithm, roundsText, salt, hash] = stored.split('$')
+  if (algorithm !== 'pbkdf2') return false
+  const candidate = pbkdf2Sync(password, salt, Number(roundsText), 32, 'sha256')
+  const actual = Buffer.from(hash, 'hex')
+  return actual.length === candidate.length && timingSafeEqual(actual, candidate)
+}
+
+function publicAccount(account) {
+  return { id: account.id, name: account.name, email: account.email }
+}
+
+function bearerToken(request) {
+  const authorization = request.get('authorization') || ''
+  return authorization.startsWith('Bearer ') ? authorization.slice(7) : null
+}
 
 const roomInput = z.object({
   roomId: z.string().regex(/^[a-zA-Z0-9_-]{4,48}$/),
@@ -70,6 +103,40 @@ function applyOperation(elements, operation) {
 }
 
 app.use(express.json({ limit: '1mb' }))
+app.post('/api/auth/signup', (request, response) => {
+  const parsed = authInput.safeParse(request.body)
+  if (!parsed.success || !parsed.data.name) return response.status(400).json({ error: 'Enter a name, valid email, and a password of at least 8 characters' })
+  if (accounts.has(parsed.data.email)) return response.status(409).json({ error: 'An account with this email already exists' })
+  const account = { id: randomUUID(), name: parsed.data.name, email: parsed.data.email, password: passwordHash(parsed.data.password) }
+  accounts.set(account.email, account)
+  const token = randomUUID()
+  sessions.set(token, account.id)
+  return response.status(201).json({ token, account: publicAccount(account) })
+})
+
+app.post('/api/auth/login', (request, response) => {
+  const parsed = authInput.omit({ name: true }).safeParse(request.body)
+  if (!parsed.success) return response.status(400).json({ error: 'Enter a valid email and password' })
+  const account = accounts.get(parsed.data.email)
+  if (!account || !passwordMatches(parsed.data.password, account.password)) return response.status(401).json({ error: 'Email or password is incorrect' })
+  const token = randomUUID()
+  sessions.set(token, account.id)
+  return response.json({ token, account: publicAccount(account) })
+})
+
+app.post('/api/auth/logout', (request, response) => {
+  const token = bearerToken(request)
+  if (token) sessions.delete(token)
+  return response.json({ ok: true })
+})
+
+app.get('/api/auth/me', (request, response) => {
+  const accountId = sessions.get(bearerToken(request))
+  const account = [...accounts.values()].find((item) => item.id === accountId)
+  if (!account) return response.status(401).json({ error: 'Not signed in' })
+  return response.json({ account: publicAccount(account) })
+})
+
 app.get('/api/health', (_request, response) => response.json({ status: 'ok', rooms: rooms.size }))
 app.get('/api/rooms/:roomId', (request, response) => {
   const parsed = roomInput.safeParse({ roomId: request.params.roomId, name: 'Guest', color: '#5876dc' })
