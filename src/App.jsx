@@ -1,122 +1,132 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowDownToLine, ArrowRight, Check, ChevronDown, Circle, Clock3, Code2, Eraser, Hand, Link2, LockKeyhole, Minus, Moon, MousePointer2, PenLine, Plus, Presentation, Redo2, RotateCcw, Search, Settings2, Shapes, Square, StickyNote, Sun, TimerReset, Trash2, Type, Users, X, Zap } from 'lucide-react'
+import BoardCanvas from './components/BoardCanvas.jsx'
+import { useBoard } from './hooks/useBoard.js'
+import { useRoom } from './hooks/useRoom.js'
 import './App.css'
 
+const COLORS = ['#242b32', '#5876dc', '#e8795f', '#33a48b', '#a16bd1', '#e6ab45']
+const QUESTIONS = [
+  { title: 'LRU Cache', type: 'Data structures', level: 'Medium', time: '35 min' },
+  { title: 'Merge intervals', type: 'Arrays', level: 'Medium', time: '30 min' },
+  { title: 'Design a URL shortener', type: 'System design', level: 'Medium', time: '45 min' },
+  { title: 'Rate limiter', type: 'System design', level: 'Advanced', time: '45 min' },
+  { title: 'Number of islands', type: 'Graphs', level: 'Medium', time: '35 min' },
+]
+const TOOL_GROUPS = [
+  [{ id: 'select', label: 'Select', icon: MousePointer2 }, { id: 'hand', label: 'Pan canvas', icon: Hand }],
+  [{ id: 'pen', label: 'Pen', icon: PenLine }, { id: 'eraser', label: 'Eraser', icon: Eraser }],
+  [{ id: 'rectangle', label: 'Rectangle', icon: Square }, { id: 'circle', label: 'Circle', icon: Circle }, { id: 'arrow', label: 'Arrow', icon: ArrowRight }, { id: 'line', label: 'Line', icon: Minus }],
+  [{ id: 'text', label: 'Text', icon: Type }, { id: 'sticky', label: 'Sticky note', icon: StickyNote }],
+]
+
+function IconButton({ icon: Icon, label, onClick, active = false, disabled = false }) {
+  return <button aria-label={label} className={`icon-button ${active ? 'is-active' : ''}`} disabled={disabled} onClick={onClick} title={label} type="button"><Icon size={17} strokeWidth={1.8} /></button>
+}
+
 function App() {
-  const [count, setCount] = useState(0)
+  const [roomId] = useState(() => new URLSearchParams(location.search).get('room') || localStorage.getItem('liveboard-room') || crypto.randomUUID().slice(0, 8))
+  const [name, setName] = useState(() => localStorage.getItem('liveboard-name') || 'Alex Morgan')
+  const [activeTool, setActiveTool] = useState('pen')
+  const [brushColor, setBrushColor] = useState(COLORS[0])
+  const [brushSize, setBrushSize] = useState(4)
+  const [darkMode, setDarkMode] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [presenting, setPresenting] = useState(false)
+  const [sideTab, setSideTab] = useState('people')
+  const [questionFilter, setQuestionFilter] = useState('')
+  const [selectedQuestion, setSelectedQuestion] = useState(QUESTIONS[0])
+  const [seconds, setSeconds] = useState(25 * 60)
+  const [timerRunning, setTimerRunning] = useState(false)
+  const [toast, setToast] = useState('')
+  const [zoom, setZoom] = useState(1)
+  const room = useRoom({ roomId, name, color: '#5876dc' })
+  const board = useBoard(room.sendOperation, roomId)
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+  useEffect(() => {
+    localStorage.setItem('liveboard-room', roomId)
+    localStorage.setItem('liveboard-name', name)
+  }, [roomId, name])
+  useEffect(() => { if (room.lastOperation) board.applyRemote(room.lastOperation) }, [room.lastOperation, board.applyRemote])
+  useEffect(() => {
+    if (!timerRunning) return undefined
+    const interval = window.setInterval(() => setSeconds((value) => Math.max(0, value - 1)), 1000)
+    return () => window.clearInterval(interval)
+  }, [timerRunning])
+  useEffect(() => {
+    if (!toast) return undefined
+    const timeout = window.setTimeout(() => setToast(''), 2200)
+    return () => window.clearTimeout(timeout)
+  }, [toast])
+  useEffect(() => {
+    function onKeyDown(event) {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? board.redo() : board.undo() }
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); board.redo() }
+      else {
+        const tool = TOOL_GROUPS.flat().find((item) => item.id[0] === event.key.toLowerCase())
+        if (tool) setActiveTool(tool.id)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [board])
+
+  const timeLabel = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+  const filteredQuestions = useMemo(() => QUESTIONS.filter((question) => `${question.title} ${question.type}`.toLowerCase().includes(questionFilter.toLowerCase())), [questionFilter])
+  async function shareRoom() {
+    const url = new URL(location.href)
+    url.searchParams.set('room', roomId)
+    try { await navigator.clipboard.writeText(url.toString()); setToast('Invite link copied') }
+    catch { window.prompt('Copy this invite link', url.toString()) }
+  }
+  function exportBoard() {
+    const dataUrl = board.exportImage()
+    if (!dataUrl) return
+    const link = document.createElement('a')
+    link.download = `liveboard-${roomId}.png`
+    link.href = dataUrl
+    link.click()
+    setToast('Board exported as PNG')
+  }
+  function updateZoom(value) {
+    const next = Math.min(2.5, Math.max(0.35, value))
+    setZoom(next)
+    window.dispatchEvent(new CustomEvent('liveboard:zoom', { detail: next }))
+  }
+
+  return <main className={`app-shell ${darkMode ? 'theme-dark' : ''} ${focused ? 'focus-mode' : ''}`}>
+    {!focused && <header className="topbar">
+      <div className="brand-lockup"><div className="brand-mark"><Shapes size={19} strokeWidth={2.2} /></div><span className="brand-name">liveboard</span><span className="topbar-divider" /><button className="board-name" type="button" onClick={() => setToast('Board title: System design interview')}>System design interview <ChevronDown size={14} /></button></div>
+      <div className="room-status"><span className={`status-dot ${room.connected ? 'online' : ''}`} />{room.connected ? 'Live' : 'Local session'}<span className="status-divider" />Room {roomId}</div>
+      <div className="topbar-actions"><div className="avatar-stack" aria-label={`${room.participants.length} participants`}>{room.participants.slice(0, 3).map((person) => <span className="avatar" key={person.id} style={{ backgroundColor: person.color }} title={person.name}>{person.name.slice(0, 1)}</span>)}</div><button className="share-button" type="button" onClick={shareRoom}><Link2 size={15} /><span>Share</span></button><IconButton icon={darkMode ? Sun : Moon} label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode((value) => !value)} /><button className="profile-button" type="button" onClick={() => { const next = window.prompt('Your display name', name); if (next?.trim()) setName(next.trim()) }} title="Edit your display name">{name.slice(0, 1)}</button></div>
+    </header>}
+    <div className="workspace">
+      {!focused && <nav className="left-rail" aria-label="Workspace tools"><IconButton icon={MousePointer2} label="Board" active /><span className="rail-rule" /><IconButton icon={Clock3} label="Interview timer" onClick={() => setSideTab('people')} /><IconButton icon={Code2} label="Question bank" onClick={() => setSideTab('questions')} /><IconButton icon={LockKeyhole} label="Private notes" onClick={() => setSideTab('people')} /><div className="rail-spacer" /><IconButton icon={Presentation} label="Focus mode" onClick={() => setFocused(true)} /><IconButton icon={Settings2} label="Settings" onClick={() => setToast('Board settings are ready')} /></nav>}
+      <section className="board-area" aria-label="Whiteboard">
+        <div className="canvas-status"><span className="status-dot online" /> Autosaved <span className="saved-time">just now</span></div>
+        <BoardCanvas activeTool={presenting ? 'laser' : activeTool} brushColor={brushColor} brushSize={brushSize} elements={board.elements} onAdd={board.addElement} onErase={board.removeElements} onPointerMove={room.sendCursor} onViewportChange={(next) => setZoom(next.scale)} participants={room.participants.filter((person) => person.id !== room.socketId)} remoteCursors={room.cursors} setExportRef={board.setExportRef} />
+        <div className="floating-toolbar" role="toolbar" aria-label="Drawing tools">
+          {TOOL_GROUPS.map((group, groupIndex) => <div className="tool-group" key={groupIndex}>{group.map(({ id, label, icon }) => <IconButton key={id} icon={icon} label={label} active={activeTool === id} onClick={() => setActiveTool(id)} />)}</div>)}
+          <div className="tool-group color-picker-group"><label className="color-swatch-control" title="Custom brush color"><input aria-label="Custom brush color" type="color" value={brushColor} onChange={(event) => setBrushColor(event.target.value)} /><span style={{ backgroundColor: brushColor }} /></label><select aria-label="Brush size" className="brush-size" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))}><option value="2">S</option><option value="4">M</option><option value="7">L</option><option value="11">XL</option></select></div>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
+        {!focused && <div className="canvas-controls"><IconButton icon={Minus} label="Zoom out" onClick={() => updateZoom(zoom - 0.1)} /><button className="zoom-value" type="button" onClick={() => updateZoom(1)}>{Math.round(zoom * 100)}%</button><IconButton icon={Plus} label="Zoom in" onClick={() => updateZoom(zoom + 0.1)} /><span className="control-divider" /><IconButton icon={RotateCcw} label="Undo" disabled={!board.canUndo} onClick={board.undo} /><IconButton icon={Redo2} label="Redo" disabled={!board.canRedo} onClick={board.redo} /><span className="control-divider" /><IconButton icon={ArrowDownToLine} label="Export as PNG" onClick={exportBoard} /><IconButton icon={Trash2} label="Clear board" onClick={board.clear} /></div>}
+        {presenting && <div className="presentation-badge"><span /> Presentation mode <button type="button" onClick={() => setPresenting(false)}>Exit</button></div>}
       </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+      {!focused && <aside className="right-panel">
+        <div className="panel-tabs" role="tablist" aria-label="Board panel"><button className={sideTab === 'people' ? 'selected' : ''} onClick={() => setSideTab('people')} type="button" role="tab"><Users size={15} /> People</button><button className={sideTab === 'questions' ? 'selected' : ''} onClick={() => setSideTab('questions')} type="button" role="tab"><Code2 size={15} /> Interview</button></div>
+        {sideTab === 'people' ? <>
+          <div className="panel-section participants-section"><div className="section-heading"><h2>In this room</h2><span className="count-pill">{room.participants.length}</span></div><div className="participant-list">{room.participants.map((person, index) => <div className="participant-row" key={person.id}><span className="participant-avatar" style={{ backgroundColor: person.color }}>{person.name.slice(0, 1)}</span><div className="participant-info"><strong>{person.name}{person.id === room.socketId ? ' (you)' : ''}</strong><span>{index === 0 ? 'Interviewer' : 'Collaborator'}</span></div>{index === 0 && <span className="host-badge">Host</span>}<span className={`presence-dot ${room.connected ? 'online' : ''}`} /></div>)}</div><button className="invite-link" type="button" onClick={shareRoom}><Plus size={15} /> Invite a participant</button></div>
+          <div className="panel-section timer-section"><div className="section-heading"><div className="heading-with-icon"><Clock3 size={15} /><h2>Interview timer</h2></div><IconButton icon={TimerReset} label="Reset timer" onClick={() => { setTimerRunning(false); setSeconds(25 * 60) }} /></div><div className="timer-display"><span>{timeLabel}</span><span className="timer-label">{timerRunning ? 'In progress' : 'Ready when you are'}</span></div><div className="timer-actions"><button className="timer-start" type="button" onClick={() => setTimerRunning((value) => !value)}>{timerRunning ? 'Pause timer' : 'Start timer'}</button><button className="duration-button" type="button" onClick={() => { setTimerRunning(false); setSeconds(45 * 60) }}>45 min</button></div></div>
+          <div className="panel-section question-summary"><div className="section-heading"><div className="heading-with-icon"><Zap size={15} /><h2>Current prompt</h2></div><button className="text-action" type="button" onClick={() => setSideTab('questions')}>Change</button></div><div className="current-question"><span className="question-kicker">{selectedQuestion.type}</span><strong>{selectedQuestion.title}</strong><div><span className="difficulty-dot" />{selectedQuestion.level}<span className="question-time">{selectedQuestion.time}</span></div></div></div>
+          <div className="panel-section notes-section"><div className="section-heading"><div className="heading-with-icon"><LockKeyhole size={15} /><h2>Private notes</h2></div><span className="private-tag">Only you</span></div><textarea aria-label="Private interviewer notes" placeholder="Capture your observations..." defaultValue={localStorage.getItem(`liveboard-notes-${roomId}`) || ''} onChange={(event) => localStorage.setItem(`liveboard-notes-${roomId}`, event.target.value)} /></div>
+          <div className="panel-footer"><button type="button" className={presenting ? 'footer-action on' : 'footer-action'} onClick={() => setPresenting((value) => !value)}><Presentation size={15} /> {presenting ? 'Stop presenting' : 'Present board'} <span className="laser-dot" /></button><span className="footer-separator" /><IconButton icon={ArrowRight} label="Toggle focus mode" onClick={() => setFocused((value) => !value)} /></div>
+        </> : <div className="question-panel"><div className="question-panel-header"><div><span className="eyebrow">INTERVIEW KIT</span><h2>Question bank</h2></div><IconButton icon={X} label="Close question bank" onClick={() => setSideTab('people')} /></div><label className="question-search"><Search size={15} /><input value={questionFilter} onChange={(event) => setQuestionFilter(event.target.value)} placeholder="Search questions" /></label><div className="question-filters"><button type="button" className="filter-selected">All questions <ChevronDown size={13} /></button><span>{filteredQuestions.length} questions</span></div><div className="question-list">{filteredQuestions.map((question) => <button key={question.title} type="button" className={`question-card ${selectedQuestion.title === question.title ? 'chosen' : ''}`} onClick={() => { setSelectedQuestion(question); setSideTab('people'); setToast(`${question.title} selected`) }}><span className="question-card-top"><span>{question.type}</span><span>{question.time}</span></span><strong>{question.title}</strong><span className="question-card-bottom"><span className="difficulty-dot" />{question.level}<ArrowRight size={14} /></span></button>)}{filteredQuestions.length === 0 && <div className="empty-questions"><strong>No matching questions</strong><span>Try a different search term.</span></div>}</div><button className="add-question-button" type="button" onClick={() => setToast('Question added to your interview kit')}><Plus size={15} /> Add a question</button></div>}
+      </aside>}
+    </div>
+    {toast && <div className="toast-message"><Check size={15} />{toast}</div>}
+    {!focused && <span className="connection-label">{room.connected ? 'All changes synced' : 'Changes saved on this device'}</span>}
+  </main>
 }
 
 export default App
