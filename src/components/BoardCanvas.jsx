@@ -1,22 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Arrow, Circle, Group, Layer, Line, Rect, Stage, Text } from 'react-konva'
+import { PenLine } from 'lucide-react'
 
 const makeId = () => crypto.randomUUID()
 
-function BoardElement({ element, onChange }) {
+function BoardElement({ element, onChange, canDrag }) {
   const common = { id: element.id, stroke: element.color, strokeWidth: element.size || 3, lineCap: 'round', lineJoin: 'round' }
-  const updatePosition = (event) => onChange(element.id, { x: event.target.x(), y: event.target.y() })
+  const updatePosition = (event) => {
+    const dx = event.target.x() - (element.x || 0)
+    const dy = event.target.y() - (element.y || 0)
+    const changes = { x: event.target.x(), y: event.target.y() }
+    if (element.type === 'line' || element.type === 'arrow') {
+      changes.endX = element.endX + dx
+      changes.endY = element.endY + dy
+    }
+    onChange(element.id, changes)
+  }
   if (element.type === 'pen') return <Line {...common} points={element.points} tension={0.25} />
-  if (element.type === 'rectangle') return <Rect {...common} x={element.x} y={element.y} width={element.width} height={element.height} cornerRadius={4} />
-  if (element.type === 'circle') return <Circle {...common} x={element.x} y={element.y} radius={element.radius} />
-  if (element.type === 'line') return <Line {...common} points={[element.x, element.y, element.endX, element.endY]} />
-  if (element.type === 'arrow') return <Arrow {...common} points={[element.x, element.y, element.endX, element.endY]} pointerLength={11} pointerWidth={10} />
-  if (element.type === 'text') return <Text {...common} x={element.x} y={element.y} text={element.text} fontSize={element.fontSize || 22} fill={element.color} width={220} draggable onDragEnd={updatePosition} />
-  if (element.type === 'sticky') return <Group x={element.x} y={element.y} draggable onDragEnd={updatePosition}><Rect width={190} height={150} fill="#fff1b8" stroke="#e9d477" strokeWidth={1} shadowColor="#24313b" shadowBlur={8} shadowOpacity={0.08} shadowOffsetY={3} cornerRadius={5} /><Text x={15} y={16} width={160} height={120} text={element.text} fontSize={17} lineHeight={1.35} fill="#514a34" wrap="word" /></Group>
+  if (element.type === 'rectangle') return <Rect {...common} x={element.x} y={element.y} width={element.width} height={element.height} cornerRadius={4} draggable={canDrag} onDragEnd={updatePosition} />
+  if (element.type === 'circle') return <Circle {...common} x={element.x} y={element.y} radius={element.radius} draggable={canDrag} onDragEnd={updatePosition} />
+  if (element.type === 'line') return <Line {...common} x={element.x} y={element.y} points={[0, 0, element.endX - element.x, element.endY - element.y]} draggable={canDrag} onDragEnd={updatePosition} />
+  if (element.type === 'arrow') return <Arrow {...common} x={element.x} y={element.y} points={[0, 0, element.endX - element.x, element.endY - element.y]} pointerLength={11} pointerWidth={10} draggable={canDrag} onDragEnd={updatePosition} />
+  if (element.type === 'text') return <Text {...common} x={element.x} y={element.y} text={element.text} fontSize={element.fontSize || 22} fill={element.color} width={220} draggable={canDrag} onDragEnd={updatePosition} />
+  if (element.type === 'sticky') return <Group x={element.x} y={element.y} draggable={canDrag} onDragEnd={updatePosition}><Rect width={190} height={150} fill="#fff1b8" stroke="#e9d477" strokeWidth={1} shadowColor="#24313b" shadowBlur={8} shadowOpacity={0.08} shadowOffsetY={3} cornerRadius={5} /><Text x={15} y={16} width={160} height={120} text={element.text} fontSize={17} lineHeight={1.35} fill="#514a34" wrap="word" /></Group>
   return null
 }
 
-export default function BoardCanvas({ activeTool, brushColor, brushSize, elements, onAdd, onErase, onPointerMove, onViewportChange, remoteCursors, setExportRef }) {
+export default function BoardCanvas({ activeTool, brushColor, brushSize, elements, onAdd, onErase, onUpdate, onPointerMove, onViewportChange, remoteCursors, setExportRef }) {
   const containerRef = useRef(null)
   const stageRef = useRef(null)
   const draftRef = useRef(null)
@@ -51,9 +61,13 @@ export default function BoardCanvas({ activeTool, brushColor, brushSize, element
   }, [viewport])
   const collectErase = (point) => {
     elements.filter((element) => {
-      const x = element.x ?? element.points?.[0] ?? 0
-      const y = element.y ?? element.points?.[1] ?? 0
-      return Math.abs(x - point.x) < 30 && Math.abs(y - point.y) < 30
+      const xs = element.points ? element.points.filter((_, index) => index % 2 === 0) : [element.x || 0, element.endX || element.x || 0]
+      const ys = element.points ? element.points.filter((_, index) => index % 2 === 1) : [element.y || 0, element.endY || element.y || 0]
+      const minX = Math.min(...xs) - 25
+      const maxX = Math.max(...xs) + (element.type === 'sticky' ? 190 : Math.abs(element.width || 0)) + 25
+      const minY = Math.min(...ys) - 25
+      const maxY = Math.max(...ys) + (element.type === 'sticky' ? 150 : Math.abs(element.height || 0)) + 25
+      return point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY
     }).forEach((element) => eraseRef.current.add(element.id))
   }
   const startDrawing = (event) => {
@@ -83,7 +97,14 @@ export default function BoardCanvas({ activeTool, brushColor, brushSize, element
     setDraft(updated)
   }
   const endDrawing = () => {
-    if (draftRef.current) { onAdd(draftRef.current); draftRef.current = null; setDraft(null) }
+    if (draftRef.current) {
+      const completed = draftRef.current.type === 'rectangle'
+        ? { ...draftRef.current, x: Math.min(draftRef.current.x, draftRef.current.endX), y: Math.min(draftRef.current.y, draftRef.current.endY), width: Math.abs(draftRef.current.width), height: Math.abs(draftRef.current.height) }
+        : draftRef.current
+      onAdd(completed)
+      draftRef.current = null
+      setDraft(null)
+    }
     if (eraseRef.current.size) onErase([...eraseRef.current])
     eraseRef.current.clear()
   }
@@ -99,7 +120,7 @@ export default function BoardCanvas({ activeTool, brushColor, brushSize, element
   const panning = activeTool === 'hand' || spacePressed
   return <div ref={containerRef} className={`canvas-container ${panning ? 'is-panning' : ''}`}>
     <Stage ref={stageRef} width={dimensions.width} height={dimensions.height} x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale} draggable={panning} onDragEnd={(event) => { const next = { ...viewport, x: event.target.x(), y: event.target.y() }; setViewport(next); onViewportChange(next) }} onMouseDown={startDrawing} onMouseMove={moveDrawing} onMouseUp={endDrawing} onTouchStart={startDrawing} onTouchMove={moveDrawing} onTouchEnd={endDrawing} onWheel={handleWheel}>
-      <Layer>{elements.map((element) => <BoardElement key={element.id} element={element} onChange={() => {}} />)}{draft && <BoardElement element={draft} onChange={() => {}} />}{remoteCursors.map((cursor) => <Group key={cursor.id} x={cursor.x} y={cursor.y} listening={false}><Arrow points={[0, 0, 11, 16]} pointerLength={5} pointerWidth={5} fill={cursor.color} stroke={cursor.color} strokeWidth={2} /><Rect x={12} y={13} width={Math.max(58, cursor.name.length * 7 + 18)} height={22} fill={cursor.color} cornerRadius={4} /><Text x={20} y={17} text={cursor.name} fontSize={11} fill="#fff" /></Group>)}{activeTool === 'laser' && laser && <Circle x={laser.x} y={laser.y} radius={7} fill="#ed5d54" shadowColor="#ed5d54" shadowBlur={12} opacity={0.88} listening={false} />}</Layer>
+      <Layer>{elements.map((element) => <BoardElement key={element.id} element={element} onChange={onUpdate} canDrag={activeTool === 'select'} />)}{draft && <BoardElement element={draft} onChange={() => {}} canDrag={false} />}{remoteCursors.map((cursor) => <Group key={cursor.id} x={cursor.x} y={cursor.y} listening={false}><Arrow points={[0, 0, 11, 16]} pointerLength={5} pointerWidth={5} fill={cursor.color} stroke={cursor.color} strokeWidth={2} /><Rect x={12} y={13} width={Math.max(58, cursor.name.length * 7 + 18)} height={22} fill={cursor.color} cornerRadius={4} /><Text x={20} y={17} text={cursor.name} fontSize={11} fill="#fff" /></Group>)}{activeTool === 'laser' && laser && <Circle x={laser.x} y={laser.y} radius={7} fill="#ed5d54" shadowColor="#ed5d54" shadowBlur={12} opacity={0.88} listening={false} />}</Layer>
     </Stage>
     {!elements.length && !draft && <div className="empty-canvas-hint"><div className="hint-icon"><PenLine size={17} /></div><strong>Your canvas is ready</strong><span>Start sketching an idea or invite your team to join.</span></div>}
   </div>

@@ -1,16 +1,78 @@
-# React + Vite
+# LiveBoard
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+LiveBoard is a collaborative whiteboard for technical interviews, live discussions, and brainstorming. This MVP runs in the existing React + Vite project, with a separate Express and Socket.IO server.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Konva canvas with pen, eraser, rectangle, circle, arrow, line, text, and sticky note tools
+- Color and brush size controls, object selection and movement, undo/redo, and clear
+- Pan with the hand tool or Space; zoom with the mouse wheel or zoom controls
+- Shareable room URLs, participant presence, live cursors, and shared countdown timer
+- DSA and system design question list, private interviewer notes, presentation laser, and focus mode
+- Browser-local board and note autosave, PNG export, dark theme, and responsive layout
+- Socket.IO input validation, room membership checks, reconnect snapshots, and participant limit
 
-## React Compiler
+## Run on Windows
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Install packages from PowerShell:
 
-## Expanding the ESLint configuration
+```powershell
+npm.cmd install
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Start the realtime server in one PowerShell window:
+
+```powershell
+npm.cmd run dev:server
+```
+
+Start the Vite app in another:
+
+```powershell
+npm.cmd run dev -- --host 0.0.0.0
+```
+
+Open the URL Vite prints, usually `http://localhost:5173`. The server listens on `http://localhost:3001`. To point the browser at another server, set `VITE_SOCKET_URL` in a root `.env` file. The server port is configurable with `PORT`; `CLIENT_ORIGIN` can restrict Socket.IO CORS in deployment.
+
+Other checks:
+
+```powershell
+npm.cmd test
+npm.cmd run lint
+npm.cmd run build
+```
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI[React workspace and interview panels] --> Hook[useBoard and useRoom hooks]
+  Hook --> Canvas[React Konva canvas]
+  Hook --> Local[(Browser localStorage)]
+  Hook <-->|Socket.IO events| Server[Express and Socket.IO server]
+  Server --> Rooms[In-memory room store]
+  UI -->|HTTP health and room snapshot| Server
+```
+
+The app shell owns tool selection and interview panels. `BoardCanvas` handles pointer input, viewport transforms, and Konva rendering. `useBoard` applies operations, local autosave, and participant-local undo/redo. `useRoom` owns socket lifecycle, reconnect behavior, presence, cursors, and timer messages. The server validates room profiles, shape payloads, cursor positions, and timer updates before broadcasting room-scoped changes.
+
+## Engineering decisions and MVP limits
+
+- Board changes are small validated operations (add, remove, update, clear, replace), not full canvas snapshots on every pointer movement. A completed stroke is sent as one operation.
+- Undo/redo is local to the participant. It broadcasts inverse board operations so collaborators see the result, while preserving each participant's own history stack.
+- Room state is held in server memory for this MVP. It survives client reconnects while the server is running; browser localStorage restores a user's board between visits and can seed an empty room. A server restart clears the in-memory copy.
+- Private notes stay in that participant's browser and are never emitted to the room.
+- Shared timer updates are timestamped by the server, so reconnecting participants receive the remaining duration rather than a stale start value.
+- The question list and board title are sample MVP data. Authentication, durable server persistence, permissions by role, and question authoring are follow-on work.
+
+## Project map
+
+```text
+src/
+  components/BoardCanvas.jsx   Konva canvas and drawing interactions
+  hooks/useBoard.js             Board state, operations, undo/redo, autosave
+  hooks/useRoom.js              Socket.IO room lifecycle and shared events
+  App.jsx                       Workspace shell and interview tools
+server/
+  index.js                      Express endpoints and Socket.IO room server
+```

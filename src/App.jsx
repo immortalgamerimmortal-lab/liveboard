@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowDownToLine, ArrowRight, Check, ChevronDown, Circle, Clock3, Code2, Eraser, Hand, Link2, LockKeyhole, Minus, Moon, MousePointer2, PenLine, Plus, Presentation, Redo2, RotateCcw, Search, Settings2, Shapes, Square, StickyNote, Sun, TimerReset, Trash2, Type, Users, X, Zap } from 'lucide-react'
 import BoardCanvas from './components/BoardCanvas.jsx'
 import { useBoard } from './hooks/useBoard.js'
@@ -41,23 +41,25 @@ function App() {
   const [timerRunning, setTimerRunning] = useState(false)
   const [toast, setToast] = useState('')
   const [zoom, setZoom] = useState(1)
-  const room = useRoom({ roomId, name, color: '#5876dc' })
+  const [canvasOffset, setCanvasOffset] = useState({ x: 0, y: 0 })
+  const handleRoomTimer = useCallback((timer) => {
+    setSeconds(timer.remaining)
+    setTimerRunning(timer.running)
+  }, [])
+  const room = useRoom({ roomId, name, color: '#5876dc', onTimer: handleRoomTimer })
   const board = useBoard(room.sendOperation, roomId)
+  const { lastOperation, sendOperation } = room
+  const { elements, applyRemote } = board
 
   useEffect(() => {
     localStorage.setItem('liveboard-room', roomId)
     localStorage.setItem('liveboard-name', name)
   }, [roomId, name])
   useEffect(() => {
-    if (!room.lastOperation) return
-    if (room.lastOperation.type === 'replace' && !room.lastOperation.elements.length && board.elements.length) room.sendOperation({ type: 'replace', elements: board.elements })
-    else board.applyRemote(room.lastOperation)
-  }, [room.lastOperation, board.applyRemote, board.elements, room.sendOperation])
-  useEffect(() => {
-    if (!room.timer) return
-    setSeconds(room.timer.remaining)
-    setTimerRunning(room.timer.running)
-  }, [room.timer])
+    if (!lastOperation) return
+    if (lastOperation.type === 'replace' && !lastOperation.elements.length && elements.length) sendOperation({ type: 'replace', elements })
+    else applyRemote(lastOperation)
+  }, [lastOperation, applyRemote, elements, sendOperation])
   useEffect(() => {
     if (!timerRunning) return undefined
     const interval = window.setInterval(() => setSeconds((value) => Math.max(0, value - 1)), 1000)
@@ -74,7 +76,8 @@ function App() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? board.redo() : board.undo() }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); board.redo() }
       else {
-        const tool = TOOL_GROUPS.flat().find((item) => item.id[0] === event.key.toLowerCase())
+        const shortcuts = { v: 'select', h: 'hand', p: 'pen', e: 'eraser', r: 'rectangle', o: 'circle', a: 'arrow', l: 'line', t: 'text', n: 'sticky' }
+        const tool = TOOL_GROUPS.flat().find((item) => item.id === shortcuts[event.key.toLowerCase()])
         if (tool) setActiveTool(tool.id)
       }
     }
@@ -113,9 +116,9 @@ function App() {
     </header>}
     <div className="workspace">
       {!focused && <nav className="left-rail" aria-label="Workspace tools"><IconButton icon={MousePointer2} label="Board" active /><span className="rail-rule" /><IconButton icon={Users} label="Participants" onClick={() => { setSideTab('people'); setPanelOpen((value) => !value) }} /><IconButton icon={Clock3} label="Interview timer" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><IconButton icon={Code2} label="Question bank" onClick={() => { setSideTab('questions'); setPanelOpen(true) }} /><IconButton icon={LockKeyhole} label="Private notes" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><div className="rail-spacer" /><IconButton icon={Presentation} label="Focus mode" onClick={() => setFocused(true)} /><IconButton icon={Settings2} label="Settings" onClick={() => setToast('Board settings are ready')} /></nav>}
-      <section className="board-area" aria-label="Whiteboard">
+      <section className="board-area" aria-label="Whiteboard" style={{ backgroundSize: `${22 * zoom}px ${22 * zoom}px`, backgroundPosition: `${canvasOffset.x}px ${canvasOffset.y}px` }}>
         <div className="canvas-status"><span className="status-dot online" /> Autosaved <span className="saved-time">just now</span></div>
-        <BoardCanvas activeTool={presenting ? 'laser' : activeTool} brushColor={brushColor} brushSize={brushSize} elements={board.elements} onAdd={board.addElement} onErase={board.removeElements} onUpdate={board.updateElement} onPointerMove={room.sendCursor} onViewportChange={(next) => setZoom(next.scale)} remoteCursors={room.cursors} setExportRef={board.setExportRef} />
+        <BoardCanvas activeTool={presenting ? 'laser' : activeTool} brushColor={brushColor} brushSize={brushSize} elements={board.elements} onAdd={board.addElement} onErase={board.removeElements} onUpdate={board.updateElement} onPointerMove={room.sendCursor} onViewportChange={(next) => { setZoom(next.scale); setCanvasOffset({ x: next.x, y: next.y }) }} remoteCursors={room.cursors} setExportRef={board.setExportRef} />
         <div className="floating-toolbar" role="toolbar" aria-label="Drawing tools">
           {TOOL_GROUPS.map((group, groupIndex) => <div className="tool-group" key={groupIndex}>{group.map(({ id, label, icon }) => <IconButton key={id} icon={icon} label={label} active={activeTool === id} onClick={() => setActiveTool(id)} />)}</div>)}
           <div className="tool-group color-picker-group"><label className="color-swatch-control" title="Custom brush color"><input aria-label="Custom brush color" type="color" value={brushColor} onChange={(event) => setBrushColor(event.target.value)} /><span style={{ backgroundColor: brushColor }} /></label><select aria-label="Brush size" className="brush-size" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))}><option value="2">S</option><option value="4">M</option><option value="7">L</option><option value="11">XL</option></select></div>
@@ -123,8 +126,8 @@ function App() {
         {!focused && <div className="canvas-controls"><IconButton icon={Minus} label="Zoom out" onClick={() => updateZoom(zoom - 0.1)} /><button className="zoom-value" type="button" onClick={() => updateZoom(1)}>{Math.round(zoom * 100)}%</button><IconButton icon={Plus} label="Zoom in" onClick={() => updateZoom(zoom + 0.1)} /><span className="control-divider" /><IconButton icon={RotateCcw} label="Undo" disabled={!board.canUndo} onClick={board.undo} /><IconButton icon={Redo2} label="Redo" disabled={!board.canRedo} onClick={board.redo} /><span className="control-divider" /><IconButton icon={ArrowDownToLine} label="Export as PNG" onClick={exportBoard} /><IconButton icon={Trash2} label="Clear board" onClick={board.clear} /></div>}
         {presenting && <div className="presentation-badge"><span /> Presentation mode <button type="button" onClick={() => setPresenting(false)}>Exit</button></div>}
       </section>
-      {!focused && <aside className="right-panel">
-        <div className="panel-tabs" role="tablist" aria-label="Board panel"><button className={sideTab === 'people' ? 'selected' : ''} onClick={() => setSideTab('people')} type="button" role="tab"><Users size={15} /> People</button><button className={sideTab === 'questions' ? 'selected' : ''} onClick={() => setSideTab('questions')} type="button" role="tab"><Code2 size={15} /> Interview</button></div>
+      {!focused && <aside className={`right-panel ${panelOpen ? 'panel-open' : ''}`}>
+        <div className="panel-tabs" role="tablist" aria-label="Board panel"><button className={sideTab === 'people' ? 'selected' : ''} onClick={() => { setSideTab('people'); setPanelOpen(true) }} type="button" role="tab"><Users size={15} /> People</button><button className={sideTab === 'questions' ? 'selected' : ''} onClick={() => { setSideTab('questions'); setPanelOpen(true) }} type="button" role="tab"><Code2 size={15} /> Interview</button><button className="panel-close" type="button" aria-label="Close panel" onClick={() => setPanelOpen(false)}><X size={15} /></button></div>
         {sideTab === 'people' ? <>
           <div className="panel-section participants-section"><div className="section-heading"><h2>In this room</h2><span className="count-pill">{room.participants.length}</span></div><div className="participant-list">{room.participants.map((person, index) => <div className="participant-row" key={person.id}><span className="participant-avatar" style={{ backgroundColor: person.color }}>{person.name.slice(0, 1)}</span><div className="participant-info"><strong>{person.name}{person.id === room.socketId ? ' (you)' : ''}</strong><span>{index === 0 ? 'Interviewer' : 'Collaborator'}</span></div>{index === 0 && <span className="host-badge">Host</span>}<span className={`presence-dot ${room.connected ? 'online' : ''}`} /></div>)}</div><button className="invite-link" type="button" onClick={shareRoom}><Plus size={15} /> Invite a participant</button></div>
           <div className="panel-section timer-section"><div className="section-heading"><div className="heading-with-icon"><Clock3 size={15} /><h2>Interview timer</h2></div><IconButton icon={TimerReset} label="Reset timer" onClick={() => { setTimerRunning(false); setSeconds(25 * 60); room.updateTimer(25 * 60, false) }} /></div><div className="timer-display"><span>{timeLabel}</span><span className="timer-label">{timerRunning ? 'In progress' : 'Ready when you are'}</span></div><div className="timer-actions"><button className="timer-start" type="button" onClick={() => { const next = !timerRunning; setTimerRunning(next); room.updateTimer(seconds, next) }}>{timerRunning ? 'Pause timer' : 'Start timer'}</button><button className="duration-button" type="button" onClick={() => { setTimerRunning(false); setSeconds(45 * 60); room.updateTimer(45 * 60, false) }}>45 min</button></div></div>

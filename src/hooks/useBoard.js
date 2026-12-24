@@ -25,9 +25,10 @@ export function useBoard(sendOperation = () => {}, roomId = 'default') {
   const redoRef = useRef([])
   const exportRef = useRef(null)
   const sendRef = useRef(sendOperation)
-  elementsRef.current = elements
-  sendRef.current = sendOperation
-
+  useEffect(() => {
+    elementsRef.current = elements
+    sendRef.current = sendOperation
+  }, [elements, sendOperation])
   useEffect(() => { localStorage.setItem(`${STORAGE_PREFIX}${roomId}`, JSON.stringify(elements)) }, [elements, roomId])
 
   const commit = useCallback((operation, inverse) => {
