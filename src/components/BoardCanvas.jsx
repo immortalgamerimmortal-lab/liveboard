@@ -17,7 +17,7 @@ function BoardElement({ element, onChange, canDrag }) {
     onChange(element.id, changes)
   }
   if (element.type === 'pen') return <Line {...common} points={element.points} tension={0.25} />
-  if (element.type === 'rectangle') return <Rect {...common} x={element.x} y={element.y} width={element.width} height={element.height} cornerRadius={4} draggable={canDrag} onDragEnd={updatePosition} />
+  if (element.type === 'rectangle') return <Rect {...common} x={element.x + Math.min(0, element.width)} y={element.y + Math.min(0, element.height)} width={Math.abs(element.width)} height={Math.abs(element.height)} cornerRadius={4} draggable={canDrag} onDragEnd={updatePosition} />
   if (element.type === 'circle') return <Circle {...common} x={element.x} y={element.y} radius={element.radius} draggable={canDrag} onDragEnd={updatePosition} />
   if (element.type === 'line') return <Line {...common} x={element.x} y={element.y} points={[0, 0, element.endX - element.x, element.endY - element.y]} draggable={canDrag} onDragEnd={updatePosition} />
   if (element.type === 'arrow') return <Arrow {...common} x={element.x} y={element.y} points={[0, 0, element.endX - element.x, element.endY - element.y]} pointerLength={11} pointerWidth={10} draggable={canDrag} onDragEnd={updatePosition} />
@@ -39,7 +39,10 @@ export default function BoardCanvas({ activeTool, brushColor, brushSize, element
   useEffect(() => {
     const node = containerRef.current
     if (!node) return undefined
-    const observer = new ResizeObserver(([entry]) => setDimensions({ width: entry.contentRect.width, height: entry.contentRect.height }))
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      setDimensions((current) => current.width === width && current.height === height ? current : { width, height })
+    })
     observer.observe(node)
     return () => observer.disconnect()
   }, [])

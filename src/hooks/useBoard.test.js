@@ -13,6 +13,7 @@ describe('applyBoardOperation', () => {
   it('adds missing elements and removes by id', () => {
     expect(applyBoardOperation([first], { type: 'add-many', elements: [first, second] })).toEqual([first, second])
     expect(applyBoardOperation([first, second], { type: 'remove', ids: ['one'] })).toEqual([second])
+    expect(applyBoardOperation([first], { type: 'update', id: 'one', changes: { x: 12, y: 24 } })).toEqual([{ ...first, x: 12, y: 24 }])
   })
 
   it('clears or replaces a board', () => {

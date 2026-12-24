@@ -27,7 +27,7 @@ function IconButton({ icon: Icon, label, onClick, active = false, disabled = fal
 
 function App() {
   const [roomId] = useState(() => new URLSearchParams(location.search).get('room') || localStorage.getItem('liveboard-room') || crypto.randomUUID().slice(0, 8))
-  const [name, setName] = useState(() => localStorage.getItem('liveboard-name') || 'Alex Morgan')
+  const [name, setName] = useState(() => localStorage.getItem('liveboard-name') || `Guest ${crypto.randomUUID().slice(0, 4).toUpperCase()}`)
   const [boardTitle, setBoardTitle] = useState(() => localStorage.getItem('liveboard-title') || 'System design interview')
   const [activeTool, setActiveTool] = useState('pen')
   const [brushColor, setBrushColor] = useState(COLORS[0])
@@ -42,6 +42,14 @@ function App() {
   const [questionCategory, setQuestionCategory] = useState('All questions')
   const [questionBank, setQuestionBank] = useState(QUESTIONS)
   const [selectedQuestion, setSelectedQuestion] = useState(QUESTIONS[0])
+    function addQuestion() {
+      const title = window.prompt('Question title')
+      if (!title?.trim()) return
+      const question = { title: title.trim(), type: questionCategory === 'All questions' ? 'Data structures' : questionCategory, level: 'Medium', time: '30 min' }
+      setQuestionBank((current) => [...current, question])
+      setSelectedQuestion(question)
+      setToast('Question added to your interview kit')
+    }
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [seconds, setSeconds] = useState(25 * 60)
   const [timerRunning, setTimerRunning] = useState(false)
@@ -51,7 +59,7 @@ function App() {
   const handleRoomTimer = useCallback((timer) => {
     setSeconds(timer.remaining)
     setTimerRunning(timer.running)
-  }, [])
+  }, [setSeconds, setTimerRunning])
   const room = useRoom({ roomId, name, color: profileColor, onTimer: handleRoomTimer })
   const board = useBoard(room.sendOperation, roomId)
   const { lastOperation, sendOperation, error } = room
@@ -61,7 +69,8 @@ function App() {
     localStorage.setItem('liveboard-room', roomId)
     localStorage.setItem('liveboard-name', name)
     localStorage.setItem('liveboard-color', profileColor)
-  }, [roomId, name, profileColor])
+    localStorage.setItem('liveboard-title', boardTitle)
+  }, [roomId, name, profileColor, boardTitle])
   useEffect(() => {
     if (!lastOperation) return
     if (lastOperation.type === 'replace' && !lastOperation.elements.length && elements.length) sendOperation({ type: 'replace', elements })
@@ -121,12 +130,12 @@ function App() {
 
   return <main className={`app-shell ${darkMode ? 'theme-dark' : ''} ${focused ? 'focus-mode' : ''}`}>
     {!focused && <header className="topbar">
-      <div className="brand-lockup"><div className="brand-mark"><Shapes size={19} strokeWidth={2.2} /></div><span className="brand-name">liveboard</span><span className="topbar-divider" /><button className="board-name" type="button" onClick={() => setToast('Board title: System design interview')}>System design interview <ChevronDown size={14} /></button></div>
+      <div className="brand-lockup"><div className="brand-mark"><Shapes size={19} strokeWidth={2.2} /></div><span className="brand-name">liveboard</span><span className="topbar-divider" /><button className="board-name" type="button" onClick={() => { const next = window.prompt('Board title', boardTitle); if (next?.trim()) setBoardTitle(next.trim()) }}>{boardTitle} <ChevronDown size={14} /></button></div>
       <div className="room-status"><span className={`status-dot ${room.connected ? 'online' : ''}`} />{room.connected ? 'Live' : 'Local session'}<span className="status-divider" />Room {roomId}</div>
       <div className="topbar-actions"><div className="avatar-stack" aria-label={`${room.participants.length} participants`}>{room.participants.slice(0, 3).map((person) => <span className="avatar" key={person.id} style={{ backgroundColor: person.color }} title={person.name}>{person.name.slice(0, 1)}</span>)}</div><button className="share-button" type="button" onClick={shareRoom}><Link2 size={15} /><span>Share</span></button><IconButton icon={darkMode ? Sun : Moon} label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode((value) => !value)} /><button className="profile-button" type="button" onClick={() => { const next = window.prompt('Your display name', name); if (next?.trim()) setName(next.trim()) }} title="Edit your display name">{name.slice(0, 1)}</button></div>
     </header>}
     <div className="workspace">
-      {!focused && <nav className="left-rail" aria-label="Workspace tools"><IconButton icon={MousePointer2} label="Board" active /><span className="rail-rule" /><IconButton icon={Users} label="Participants" onClick={() => { setSideTab('people'); setPanelOpen((value) => !value) }} /><IconButton icon={Clock3} label="Interview timer" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><IconButton icon={Code2} label="Question bank" onClick={() => { setSideTab('questions'); setPanelOpen(true) }} /><IconButton icon={LockKeyhole} label="Private notes" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><div className="rail-spacer" /><IconButton icon={Presentation} label="Focus mode" onClick={() => setFocused(true)} /><IconButton icon={Settings2} label="Settings" onClick={() => setToast('Board settings are ready')} /></nav>}
+      {!focused && <nav className="left-rail" aria-label="Workspace tools"><IconButton icon={MousePointer2} label="Board" active /><span className="rail-rule" /><IconButton icon={Users} label="Participants" onClick={() => { setSideTab('people'); setPanelOpen((value) => !value) }} /><IconButton icon={Clock3} label="Interview timer" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><IconButton icon={Code2} label="Question bank" onClick={() => { setSideTab('questions'); setPanelOpen(true) }} /><IconButton icon={LockKeyhole} label="Private notes" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><div className="rail-spacer" /><IconButton icon={Presentation} label="Focus mode" onClick={() => setFocused(true)} /><IconButton icon={Settings2} label="Settings" onClick={() => setSettingsOpen(true)} /></nav>}
       <section className="board-area" aria-label="Whiteboard" style={{ backgroundSize: `${22 * zoom}px ${22 * zoom}px`, backgroundPosition: `${canvasOffset.x}px ${canvasOffset.y}px` }}>
         <div className="canvas-status"><span className="status-dot online" /> Autosaved <span className="saved-time">just now</span></div>
         <Suspense fallback={<div className="canvas-loading">Loading board…</div>}><BoardCanvas activeTool={presenting ? 'laser' : activeTool} brushColor={brushColor} brushSize={brushSize} elements={board.elements} onAdd={board.addElement} onErase={board.removeElements} onUpdate={board.updateElement} onPointerMove={room.sendCursor} onViewportChange={(next) => { setZoom(next.scale); setCanvasOffset({ x: next.x, y: next.y }) }} remoteCursors={room.cursors} setExportRef={board.setExportRef} /></Suspense>
@@ -136,6 +145,7 @@ function App() {
         </div>
         {!focused && <div className="canvas-controls"><IconButton icon={Minus} label="Zoom out" onClick={() => updateZoom(zoom - 0.1)} /><button className="zoom-value" type="button" onClick={() => updateZoom(1)}>{Math.round(zoom * 100)}%</button><IconButton icon={Plus} label="Zoom in" onClick={() => updateZoom(zoom + 0.1)} /><span className="control-divider" /><IconButton icon={RotateCcw} label="Undo" disabled={!board.canUndo} onClick={board.undo} /><IconButton icon={Redo2} label="Redo" disabled={!board.canRedo} onClick={board.redo} /><span className="control-divider" /><IconButton icon={ArrowDownToLine} label="Export as PNG" onClick={exportBoard} /><IconButton icon={Trash2} label="Clear board" onClick={board.clear} /></div>}
         {presenting && <div className="presentation-badge"><span /> Presentation mode <button type="button" onClick={() => setPresenting(false)}>Exit</button></div>}
+        {focused && <div className="focus-exit"><IconButton icon={ArrowRight} label="Exit focus mode" onClick={() => setFocused(false)} /></div>}
       </section>
       {!focused && <aside className={`right-panel ${panelOpen ? 'panel-open' : ''}`}>
         <div className="panel-tabs" role="tablist" aria-label="Board panel"><button className={sideTab === 'people' ? 'selected' : ''} onClick={() => { setSideTab('people'); setPanelOpen(true) }} type="button" role="tab"><Users size={15} /> People</button><button className={sideTab === 'questions' ? 'selected' : ''} onClick={() => { setSideTab('questions'); setPanelOpen(true) }} type="button" role="tab"><Code2 size={15} /> Interview</button><button className="panel-close" type="button" aria-label="Close panel" onClick={() => setPanelOpen(false)}><X size={15} /></button></div>
@@ -145,9 +155,16 @@ function App() {
           <div className="panel-section question-summary"><div className="section-heading"><div className="heading-with-icon"><Zap size={15} /><h2>Current prompt</h2></div><button className="text-action" type="button" onClick={() => setSideTab('questions')}>Change</button></div><div className="current-question"><span className="question-kicker">{selectedQuestion.type}</span><strong>{selectedQuestion.title}</strong><div><span className="difficulty-dot" />{selectedQuestion.level}<span className="question-time">{selectedQuestion.time}</span></div></div></div>
           <div className="panel-section notes-section"><div className="section-heading"><div className="heading-with-icon"><LockKeyhole size={15} /><h2>Private notes</h2></div><span className="private-tag">Only you</span></div><textarea aria-label="Private interviewer notes" placeholder="Capture your observations..." defaultValue={localStorage.getItem(`liveboard-notes-${roomId}`) || ''} onChange={(event) => localStorage.setItem(`liveboard-notes-${roomId}`, event.target.value)} /></div>
           <div className="panel-footer"><button type="button" className={presenting ? 'footer-action on' : 'footer-action'} onClick={() => setPresenting((value) => !value)}><Presentation size={15} /> {presenting ? 'Stop presenting' : 'Present board'} <span className="laser-dot" /></button><span className="footer-separator" /><IconButton icon={ArrowRight} label="Toggle focus mode" onClick={() => setFocused((value) => !value)} /></div>
-        </> : <div className="question-panel"><div className="question-panel-header"><div><span className="eyebrow">INTERVIEW KIT</span><h2>Question bank</h2></div><IconButton icon={X} label="Close question bank" onClick={() => setSideTab('people')} /></div><label className="question-search"><Search size={15} /><input value={questionFilter} onChange={(event) => setQuestionFilter(event.target.value)} placeholder="Search questions" /></label><div className="question-filters"><button type="button" className="filter-selected">All questions <ChevronDown size={13} /></button><span>{filteredQuestions.length} questions</span></div><div className="question-list">{filteredQuestions.map((question) => <button key={question.title} type="button" className={`question-card ${selectedQuestion.title === question.title ? 'chosen' : ''}`} onClick={() => { setSelectedQuestion(question); setSideTab('people'); setToast(`${question.title} selected`) }}><span className="question-card-top"><span>{question.type}</span><span>{question.time}</span></span><strong>{question.title}</strong><span className="question-card-bottom"><span className="difficulty-dot" />{question.level}<ArrowRight size={14} /></span></button>)}{filteredQuestions.length === 0 && <div className="empty-questions"><strong>No matching questions</strong><span>Try a different search term.</span></div>}</div><button className="add-question-button" type="button" onClick={() => setToast('Question added to your interview kit')}><Plus size={15} /> Add a question</button></div>}
+        </> : <div className="question-panel">
+          <div className="question-panel-header"><div><span className="eyebrow">INTERVIEW KIT</span><h2>Question bank</h2></div><IconButton icon={X} label="Close question bank" onClick={() => { setSideTab('people'); setPanelOpen(false) }} /></div>
+          <label className="question-search"><Search size={15} /><input value={questionFilter} onChange={(event) => setQuestionFilter(event.target.value)} placeholder="Search questions" /></label>
+          <div className="question-filters"><select aria-label="Filter questions by category" className="filter-select" value={questionCategory} onChange={(event) => setQuestionCategory(event.target.value)}><option>All questions</option><option>Algorithms</option><option>System design</option></select><span>{filteredQuestions.length} questions</span></div>
+          <div className="question-list">{filteredQuestions.map((question) => <button key={`${question.title}-${question.type}`} type="button" className={`question-card ${selectedQuestion.title === question.title ? 'chosen' : ''}`} onClick={() => { setSelectedQuestion(question); setSideTab('people'); setPanelOpen(false); setToast(`${question.title} selected`) }}><span className="question-card-top"><span>{question.type}</span><span>{question.time}</span></span><strong>{question.title}</strong><span className="question-card-bottom"><span className="difficulty-dot" />{question.level}<ArrowRight size={14} /></span></button>)}{filteredQuestions.length === 0 && <div className="empty-questions"><strong>No matching questions</strong><span>Try a different search term.</span></div>}</div>
+          <button className="add-question-button" type="button" onClick={addQuestion}><Plus size={15} /> Add a question</button>
+        </div>}
       </aside>}
     </div>
+    {settingsOpen && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false) }}><section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="dialog-heading"><div><span className="eyebrow">PREFERENCES</span><h2 id="settings-title">Board settings</h2></div><IconButton icon={X} label="Close settings" onClick={() => setSettingsOpen(false)} /></div><label className="settings-field">Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={40} /></label><label className="settings-toggle"><span><strong>Dark appearance</strong><small>Use a darker canvas and panels</small></span><input type="checkbox" checked={darkMode} onChange={(event) => setDarkMode(event.target.checked)} /></label><div className="settings-room"><span>Room ID</span><strong>{roomId}</strong></div><button className="settings-done" type="button" onClick={() => setSettingsOpen(false)}>Done</button></section></div>}
     {(toast || error) && <div className="toast-message"><Check size={15} />{toast || error}</div>}
     {!focused && <span className="connection-label">{room.connected ? 'All changes synced' : 'Changes saved on this device'}</span>}
   </main>
