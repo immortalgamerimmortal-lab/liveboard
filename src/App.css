@@ -201,6 +201,8 @@
 .level-control { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border-radius: 5px; background: var(--surface-2); }
 .level-control button { height: 27px; border: 0; border-radius: 4px; padding: 0 3px; color: var(--muted); background: transparent; font-size: 9px; cursor: pointer; }
 .level-control button.selected { color: var(--accent-ink); background: var(--surface); box-shadow: 0 1px 3px rgb(34 49 43 / 9%); font-weight: 600; }
+.sketch-option { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 10px; cursor: pointer; }
+.sketch-option input { accent-color: var(--accent); }
 .tutor-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tutor-hint { display: flex; gap: 7px; margin: 0; color: var(--ink-2); font-size: 10px; line-height: 1.5; }
 .tutor-hint svg { flex: 0 0 auto; color: #dfa94c; }
@@ -210,6 +212,7 @@
 .math-footnote { font-size: 9px; }
 .practice-button { width: 100%; }
 .correction-review { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 11px; }
+.diagram-steps { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 10px; line-height: 1.45; }
 .correction-option { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 5px; padding: 8px; color: var(--muted); background: var(--surface); cursor: pointer; }
 .correction-option input { accent-color: var(--accent); }
 .correction-option span { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }

@@ -9,6 +9,8 @@ LiveBoard is a collaborative whiteboard for technical interviews, live discussio
 - Pan with the hand tool or Space; zoom with the mouse wheel or zoom controls
 - Shareable room URLs, participant presence, live cursors, and shared countdown timer
 - DSA and system design question list, private interviewer notes, presentation laser, and focus mode
+- Math workspace with scientific calculations, linear/quadratic solving, graph plotting, searchable KaTeX formulas, and board-ready geometry guides
+- Tutor hints, step-by-step explanations, opt-in board sketches, and review-before-apply diagram proposals
 - Browser-local board and note autosave, PNG export, dark theme, and responsive layout
 - Socket.IO input validation, room membership checks, reconnect snapshots, and participant limit
 
@@ -33,6 +35,12 @@ npm.cmd run dev -- --host 0.0.0.0
 ```
 
 Open the URL Vite prints, usually `http://localhost:5173`. The server listens on `http://localhost:3001`. To point the browser at another server, set `VITE_SOCKET_URL` in a root `.env` file. The server port is configurable with `PORT`; `CLIENT_ORIGIN` can restrict Socket.IO CORS in deployment.
+
+## Math Tutor Configuration
+
+The calculator and formula library work locally. Tutor and diagram requests are explicitly marked as **demo** until a model API key is configured; the demo does not recognize handwriting or generate subject-specific solutions. Copy `.env.example` to `.env` and set `AI_API_KEY` on the Node server to enable an OpenAI-compatible chat-completions provider. `AI_API_URL` can point at a compatible endpoint and `AI_MODEL` selects its model. Keep the key server-side; never add it to a `VITE_` variable. Diagram analysis requires a model that supports image input. Students review all suggested diagram changes before applying them.
+
+Formula cards render with KaTeX. Inserting a formula places its readable Unicode text on the Konva board. Calculator equation solving currently supports real linear and quadratic equations in one variable; scientific expressions support Math.js syntax and use radians for trigonometry.
 
 Other checks:
 
@@ -70,9 +78,11 @@ The app shell owns tool selection and interview panels. `BoardCanvas` handles po
 ```text
 src/
   components/BoardCanvas.jsx   Konva canvas and drawing interactions
+  components/MathTools.jsx     Calculator, formulas, tutor, and diagram assistant
+  lib/math.js                  Scientific evaluation, equation solving, and graph plotting
   hooks/useBoard.js             Board state, operations, undo/redo, autosave
   hooks/useRoom.js              Socket.IO room lifecycle and shared events
   App.jsx                       Workspace shell and interview tools
 server/
-  index.js                      Express endpoints and Socket.IO room server
+  index.js                      Express endpoints, AI provider bridge, and Socket.IO room server
 ```
