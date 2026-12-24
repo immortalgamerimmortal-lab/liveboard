@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowDownToLine, ArrowRight, Check, ChevronDown, Circle, Clock3, Code2, Eraser, Hand, Link2, LockKeyhole, Minus, Moon, MousePointer2, PenLine, Plus, Presentation, Redo2, RotateCcw, Search, Settings2, Shapes, Square, StickyNote, Sun, TimerReset, Trash2, Type, Users, X, Zap } from 'lucide-react'
-import BoardCanvas from './components/BoardCanvas.jsx'
 import { useBoard } from './hooks/useBoard.js'
 import { useRoom } from './hooks/useRoom.js'
 import './App.css'
+
+const BoardCanvas = lazy(() => import('./components/BoardCanvas.jsx'))
 
 const COLORS = ['#242b32', '#5876dc', '#e8795f', '#33a48b', '#a16bd1', '#e6ab45']
 const QUESTIONS = [
@@ -27,8 +28,10 @@ function IconButton({ icon: Icon, label, onClick, active = false, disabled = fal
 function App() {
   const [roomId] = useState(() => new URLSearchParams(location.search).get('room') || localStorage.getItem('liveboard-room') || crypto.randomUUID().slice(0, 8))
   const [name, setName] = useState(() => localStorage.getItem('liveboard-name') || 'Alex Morgan')
+  const [boardTitle, setBoardTitle] = useState(() => localStorage.getItem('liveboard-title') || 'System design interview')
   const [activeTool, setActiveTool] = useState('pen')
   const [brushColor, setBrushColor] = useState(COLORS[0])
+  const [profileColor] = useState(() => localStorage.getItem('liveboard-color') || COLORS[Math.floor(Math.random() * COLORS.length)])
   const [brushSize, setBrushSize] = useState(4)
   const [darkMode, setDarkMode] = useState(false)
   const [focused, setFocused] = useState(false)
@@ -36,7 +39,10 @@ function App() {
   const [panelOpen, setPanelOpen] = useState(false)
   const [sideTab, setSideTab] = useState('people')
   const [questionFilter, setQuestionFilter] = useState('')
+  const [questionCategory, setQuestionCategory] = useState('All questions')
+  const [questionBank, setQuestionBank] = useState(QUESTIONS)
   const [selectedQuestion, setSelectedQuestion] = useState(QUESTIONS[0])
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [seconds, setSeconds] = useState(25 * 60)
   const [timerRunning, setTimerRunning] = useState(false)
   const [toast, setToast] = useState('')
@@ -46,15 +52,16 @@ function App() {
     setSeconds(timer.remaining)
     setTimerRunning(timer.running)
   }, [])
-  const room = useRoom({ roomId, name, color: '#5876dc', onTimer: handleRoomTimer })
+  const room = useRoom({ roomId, name, color: profileColor, onTimer: handleRoomTimer })
   const board = useBoard(room.sendOperation, roomId)
-  const { lastOperation, sendOperation } = room
+  const { lastOperation, sendOperation, error } = room
   const { elements, applyRemote } = board
 
   useEffect(() => {
     localStorage.setItem('liveboard-room', roomId)
     localStorage.setItem('liveboard-name', name)
-  }, [roomId, name])
+    localStorage.setItem('liveboard-color', profileColor)
+  }, [roomId, name, profileColor])
   useEffect(() => {
     if (!lastOperation) return
     if (lastOperation.type === 'replace' && !lastOperation.elements.length && elements.length) sendOperation({ type: 'replace', elements })
@@ -86,7 +93,11 @@ function App() {
   }, [board])
 
   const timeLabel = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
-  const filteredQuestions = useMemo(() => QUESTIONS.filter((question) => `${question.title} ${question.type}`.toLowerCase().includes(questionFilter.toLowerCase())), [questionFilter])
+  const filteredQuestions = useMemo(() => questionBank.filter((question) => {
+    const matchesText = `${question.title} ${question.type}`.toLowerCase().includes(questionFilter.toLowerCase())
+    const matchesCategory = questionCategory === 'All questions' || (questionCategory === 'System design' ? question.type === 'System design' : question.type !== 'System design')
+    return matchesText && matchesCategory
+  }), [questionBank, questionFilter, questionCategory])
   async function shareRoom() {
     const url = new URL(location.href)
     url.searchParams.set('room', roomId)
@@ -118,7 +129,7 @@ function App() {
       {!focused && <nav className="left-rail" aria-label="Workspace tools"><IconButton icon={MousePointer2} label="Board" active /><span className="rail-rule" /><IconButton icon={Users} label="Participants" onClick={() => { setSideTab('people'); setPanelOpen((value) => !value) }} /><IconButton icon={Clock3} label="Interview timer" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><IconButton icon={Code2} label="Question bank" onClick={() => { setSideTab('questions'); setPanelOpen(true) }} /><IconButton icon={LockKeyhole} label="Private notes" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><div className="rail-spacer" /><IconButton icon={Presentation} label="Focus mode" onClick={() => setFocused(true)} /><IconButton icon={Settings2} label="Settings" onClick={() => setToast('Board settings are ready')} /></nav>}
       <section className="board-area" aria-label="Whiteboard" style={{ backgroundSize: `${22 * zoom}px ${22 * zoom}px`, backgroundPosition: `${canvasOffset.x}px ${canvasOffset.y}px` }}>
         <div className="canvas-status"><span className="status-dot online" /> Autosaved <span className="saved-time">just now</span></div>
-        <BoardCanvas activeTool={presenting ? 'laser' : activeTool} brushColor={brushColor} brushSize={brushSize} elements={board.elements} onAdd={board.addElement} onErase={board.removeElements} onUpdate={board.updateElement} onPointerMove={room.sendCursor} onViewportChange={(next) => { setZoom(next.scale); setCanvasOffset({ x: next.x, y: next.y }) }} remoteCursors={room.cursors} setExportRef={board.setExportRef} />
+        <Suspense fallback={<div className="canvas-loading">Loading board…</div>}><BoardCanvas activeTool={presenting ? 'laser' : activeTool} brushColor={brushColor} brushSize={brushSize} elements={board.elements} onAdd={board.addElement} onErase={board.removeElements} onUpdate={board.updateElement} onPointerMove={room.sendCursor} onViewportChange={(next) => { setZoom(next.scale); setCanvasOffset({ x: next.x, y: next.y }) }} remoteCursors={room.cursors} setExportRef={board.setExportRef} /></Suspense>
         <div className="floating-toolbar" role="toolbar" aria-label="Drawing tools">
           {TOOL_GROUPS.map((group, groupIndex) => <div className="tool-group" key={groupIndex}>{group.map(({ id, label, icon }) => <IconButton key={id} icon={icon} label={label} active={activeTool === id} onClick={() => setActiveTool(id)} />)}</div>)}
           <div className="tool-group color-picker-group"><label className="color-swatch-control" title="Custom brush color"><input aria-label="Custom brush color" type="color" value={brushColor} onChange={(event) => setBrushColor(event.target.value)} /><span style={{ backgroundColor: brushColor }} /></label><select aria-label="Brush size" className="brush-size" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))}><option value="2">S</option><option value="4">M</option><option value="7">L</option><option value="11">XL</option></select></div>
@@ -137,7 +148,7 @@ function App() {
         </> : <div className="question-panel"><div className="question-panel-header"><div><span className="eyebrow">INTERVIEW KIT</span><h2>Question bank</h2></div><IconButton icon={X} label="Close question bank" onClick={() => setSideTab('people')} /></div><label className="question-search"><Search size={15} /><input value={questionFilter} onChange={(event) => setQuestionFilter(event.target.value)} placeholder="Search questions" /></label><div className="question-filters"><button type="button" className="filter-selected">All questions <ChevronDown size={13} /></button><span>{filteredQuestions.length} questions</span></div><div className="question-list">{filteredQuestions.map((question) => <button key={question.title} type="button" className={`question-card ${selectedQuestion.title === question.title ? 'chosen' : ''}`} onClick={() => { setSelectedQuestion(question); setSideTab('people'); setToast(`${question.title} selected`) }}><span className="question-card-top"><span>{question.type}</span><span>{question.time}</span></span><strong>{question.title}</strong><span className="question-card-bottom"><span className="difficulty-dot" />{question.level}<ArrowRight size={14} /></span></button>)}{filteredQuestions.length === 0 && <div className="empty-questions"><strong>No matching questions</strong><span>Try a different search term.</span></div>}</div><button className="add-question-button" type="button" onClick={() => setToast('Question added to your interview kit')}><Plus size={15} /> Add a question</button></div>}
       </aside>}
     </div>
-    {toast && <div className="toast-message"><Check size={15} />{toast}</div>}
+    {(toast || error) && <div className="toast-message"><Check size={15} />{toast || error}</div>}
     {!focused && <span className="connection-label">{room.connected ? 'All changes synced' : 'Changes saved on this device'}</span>}
   </main>
 }

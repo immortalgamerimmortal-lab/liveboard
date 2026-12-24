@@ -8,6 +8,7 @@ export function useRoom({ roomId, name, color = '#5876dc', onTimer }) {
   const [participants, setParticipants] = useState([])
   const [cursors, setCursors] = useState([])
   const [lastOperation, setLastOperation] = useState(null)
+  const [error, setError] = useState('')
   useEffect(() => {
     const url = import.meta.env.VITE_SOCKET_URL || `http://${window.location.hostname}:3001`
     const connection = io(url, { reconnectionAttempts: 6, timeout: 2500 })
@@ -20,11 +21,11 @@ export function useRoom({ roomId, name, color = '#5876dc', onTimer }) {
     connection.on('cursor:update', (cursor) => setCursors((current) => [...current.filter((item) => item.id !== cursor.id), cursor]))
     connection.on('cursor:leave', (id) => setCursors((current) => current.filter((item) => item.id !== id)))
     connection.on('timer:update', (timer) => onTimer?.(timer))
-    connection.on('room:error', (message) => console.warn('LiveBoard room:', message))
+    connection.on('room:error', setError)
     return () => connection.disconnect()
   }, [roomId, name, color, onTimer])
   const sendOperation = useCallback((operation) => socketRef.current?.emit('board:operation', operation), [])
   const sendCursor = useCallback((position) => socketRef.current?.volatile.emit('cursor:move', position), [])
   const updateTimer = useCallback((remaining, running) => socketRef.current?.emit('timer:update', { remaining, running }), [])
-  return { connected, participants: participants.length ? participants : [{ id: 'local-user', name, color }], cursors, lastOperation, sendOperation, sendCursor, updateTimer, socketId }
+  return { connected, participants: participants.length ? participants : [{ id: 'local-user', name, color }], cursors, lastOperation, error, sendOperation, sendCursor, updateTimer, socketId }
 }
