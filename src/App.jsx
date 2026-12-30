@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownToLine, ArrowRight, Calculator, Check, ChevronDown, Circle, Clock3, Code2, Eraser, Eye, EyeOff, Hand, Link2, LockKeyhole, LogOut, Minus, Moon, MousePointer2, PenLine, Plus, Presentation, Redo2, RotateCcw, Search, Settings2, Shapes, Square, StickyNote, Sun, TimerReset, Trash2, Type, User, Users, X, Zap } from 'lucide-react'
 import { useBoard } from './hooks/useBoard.js'
 import { useRoom } from './hooks/useRoom.js'
@@ -28,6 +28,11 @@ function IconButton({ icon: Icon, label, onClick, active = false, disabled = fal
 
 function App() {
   const [roomId] = useState(() => new URLSearchParams(location.search).get('room') || localStorage.getItem('liveboard-room') || crypto.randomUUID().slice(0, 8))
+  const [participantId] = useState(() => {
+    let id = localStorage.getItem('liveboard-participant-id')
+    if (!id) { id = crypto.randomUUID(); localStorage.setItem('liveboard-participant-id', id) }
+    return id
+  })
   const [name, setName] = useState(() => localStorage.getItem('liveboard-name') || `Guest ${crypto.randomUUID().slice(0, 4).toUpperCase()}`)
   const [boardTitle, setBoardTitle] = useState(() => localStorage.getItem('liveboard-title') || 'System design interview')
   const [activeTool, setActiveTool] = useState('pen')
@@ -72,10 +77,11 @@ function App() {
     setSeconds(timer.remaining)
     setTimerRunning(timer.running)
   }, [setSeconds, setTimerRunning])
-  const room = useRoom({ roomId, name, color: profileColor, onTimer: handleRoomTimer })
+  const room = useRoom({ roomId, name, color: profileColor, participantId, onTimer: handleRoomTimer })
   const board = useBoard(room.sendOperation, roomId)
   const { lastOperation, sendOperation, error } = room
   const { elements, applyRemote } = board
+  const seededRoomRef = useRef(false)
 
   useEffect(() => {
     localStorage.setItem('liveboard-room', roomId)
@@ -85,9 +91,14 @@ function App() {
   }, [roomId, name, profileColor, boardTitle])
   useEffect(() => {
     if (!lastOperation) return
-    if (lastOperation.type === 'replace' && !lastOperation.elements.length && elements.length) sendOperation({ type: 'replace', elements })
-    else applyRemote(lastOperation)
-  }, [lastOperation, applyRemote, elements, sendOperation])
+    if (lastOperation.type === 'replace' && !seededRoomRef.current) {
+      seededRoomRef.current = true
+      if (room.isHost && !lastOperation.elements.length && elements.length) sendOperation({ type: 'replace', elements })
+      else applyRemote(lastOperation)
+      return
+    }
+    applyRemote(lastOperation)
+  }, [lastOperation, applyRemote, elements, sendOperation, room.isHost])
   useEffect(() => {
     if (!timerRunning) return undefined
     const interval = window.setInterval(() => setSeconds((value) => Math.max(0, value - 1)), 1000)
@@ -101,8 +112,8 @@ function App() {
   useEffect(() => {
     function onKeyDown(event) {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? board.redo() : board.undo() }
-      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); board.redo() }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); if (room.canDraw) event.shiftKey ? board.redo() : board.undo() }
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); if (room.canDraw) board.redo() }
       else {
         const shortcuts = { v: 'select', h: 'hand', p: 'pen', e: 'eraser', r: 'rectangle', o: 'circle', a: 'arrow', l: 'line', t: 'text', n: 'sticky' }
         const tool = TOOL_GROUPS.flat().find((item) => item.id === shortcuts[event.key.toLowerCase()])
@@ -111,7 +122,7 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [board])
+  }, [board, room.canDraw])
 
   const timeLabel = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
   const filteredQuestions = useMemo(() => questionBank.filter((question) => {
@@ -185,10 +196,12 @@ function App() {
     window.dispatchEvent(new CustomEvent('liveboard:zoom', { detail: next }))
   }
   function addMathElements(mathElements) {
+    if (!room.canDraw) { setToast('Drawing is not enabled for you in this room'); return }
     mathElements.forEach((element) => board.addElement(element))
     setToast(`${mathElements.length} math elements added to board`)
   }
   function insertMathFormula(text) {
+    if (!room.canDraw) { setToast('Drawing is not enabled for you in this room'); return }
     const textCount = elements.filter((element) => element.type === 'text').length
     board.addElement({ id: crypto.randomUUID(), type: 'text', x: 330, y: 120 + (textCount % 8) * 32, text, color: '#318b76', size: 2, fontSize: 24 })
     setToast('Formula added to board')
@@ -204,20 +217,31 @@ function App() {
       {!focused && <nav className="left-rail" aria-label="Workspace tools"><IconButton icon={MousePointer2} label="Board" active /><span className="rail-rule" /><IconButton icon={Users} label="Participants" onClick={() => { setSideTab('people'); setPanelOpen((value) => !value) }} /><IconButton icon={Clock3} label="Interview timer" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><IconButton icon={Code2} label="Question bank" onClick={() => { setSideTab('questions'); setPanelOpen(true) }} /><IconButton icon={Calculator} label="Math tools" onClick={() => { setSideTab('math'); setPanelOpen(true) }} /><IconButton icon={LockKeyhole} label="Private notes" onClick={() => { setSideTab('people'); setPanelOpen(true) }} /><div className="rail-spacer" /><IconButton icon={Presentation} label="Focus mode" onClick={() => setFocused(true)} /><IconButton icon={Settings2} label="Settings" onClick={() => setSettingsOpen(true)} /></nav>}
       <section className="board-area" aria-label="Whiteboard" style={{ backgroundSize: `${22 * zoom}px ${22 * zoom}px`, backgroundPosition: `${canvasOffset.x}px ${canvasOffset.y}px` }}>
         <div className="canvas-status"><span className="status-dot online" /> Autosaved <span className="saved-time">just now</span></div>
-        <Suspense fallback={<div className="canvas-loading">Loading board…</div>}><BoardCanvas activeTool={presenting ? 'laser' : activeTool} brushColor={brushColor} brushSize={brushSize} elements={board.elements} onAdd={board.addElement} onErase={board.removeElements} onUpdate={board.updateElement} onPointerMove={room.sendCursor} onViewportChange={(next) => { setZoom(next.scale); setCanvasOffset({ x: next.x, y: next.y }) }} remoteCursors={room.cursors} setExportRef={board.setExportRef} /></Suspense>
+        <Suspense fallback={<div className="canvas-loading">Loading board…</div>}><BoardCanvas activeTool={presenting ? 'laser' : activeTool} brushColor={brushColor} brushSize={brushSize} elements={room.access === 'approved' ? board.elements : []} canDraw={room.canDraw} onAdd={board.addElement} onErase={board.removeElements} onUpdate={board.updateElement} onPointerMove={room.sendCursor} onViewportChange={(next) => { setZoom(next.scale); setCanvasOffset({ x: next.x, y: next.y }) }} remoteCursors={room.cursors} setExportRef={board.setExportRef} /></Suspense>
+        {room.access !== 'approved' && <div className="access-gate"><strong>{room.access === 'denied' ? 'Access not approved' : room.access === 'pending' ? 'Waiting for host approval' : 'Joining room…'}</strong><span>{room.access === 'pending' ? 'The host will let you into the live board shortly.' : room.access === 'denied' ? 'Ask the host for a new invite.' : 'Connecting to the meeting room.'}</span></div>}
         <div className="floating-toolbar" role="toolbar" aria-label="Drawing tools">
-          {TOOL_GROUPS.map((group, groupIndex) => <div className="tool-group" key={groupIndex}>{group.map(({ id, label, icon }) => <IconButton key={id} icon={icon} label={label} active={activeTool === id} onClick={() => setActiveTool(id)} />)}</div>)}
-          <div className="tool-group color-picker-group"><label className="color-swatch-control" title="Custom brush color"><input aria-label="Custom brush color" type="color" value={brushColor} onChange={(event) => setBrushColor(event.target.value)} /><span style={{ backgroundColor: brushColor }} /></label><select aria-label="Brush size" className="brush-size" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))}><option value="2">S</option><option value="4">M</option><option value="7">L</option><option value="11">XL</option></select></div>
+          {TOOL_GROUPS.map((group, groupIndex) => <div className="tool-group" key={groupIndex}>{group.map(({ id, label, icon }) => <IconButton key={id} icon={icon} label={label} active={activeTool === id} disabled={!room.canDraw && id !== 'hand' && id !== 'select'} onClick={() => setActiveTool(id)} />)}</div>)}
+          <div className="tool-group color-picker-group"><label className={`color-swatch-control ${!room.canDraw ? 'disabled' : ''}`} title="Custom brush color"><input aria-label="Custom brush color" type="color" disabled={!room.canDraw} value={brushColor} onChange={(event) => setBrushColor(event.target.value)} /><span style={{ backgroundColor: brushColor }} /></label><select aria-label="Brush size" className="brush-size" disabled={!room.canDraw} value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))}><option value="2">S</option><option value="4">M</option><option value="7">L</option><option value="11">XL</option></select></div>
         </div>
-        {!focused && <div className="canvas-controls"><IconButton icon={Minus} label="Zoom out" onClick={() => updateZoom(zoom - 0.1)} /><button className="zoom-value" type="button" onClick={() => updateZoom(1)}>{Math.round(zoom * 100)}%</button><IconButton icon={Plus} label="Zoom in" onClick={() => updateZoom(zoom + 0.1)} /><span className="control-divider" /><IconButton icon={RotateCcw} label="Undo" disabled={!board.canUndo} onClick={board.undo} /><IconButton icon={Redo2} label="Redo" disabled={!board.canRedo} onClick={board.redo} /><span className="control-divider" /><IconButton icon={ArrowDownToLine} label="Export as PNG" onClick={exportBoard} /><IconButton icon={Trash2} label="Clear board" onClick={board.clear} /></div>}
+        {!focused && <div className="canvas-controls"><IconButton icon={Minus} label="Zoom out" onClick={() => updateZoom(zoom - 0.1)} /><button className="zoom-value" type="button" onClick={() => updateZoom(1)}>{Math.round(zoom * 100)}%</button><IconButton icon={Plus} label="Zoom in" onClick={() => updateZoom(zoom + 0.1)} /><span className="control-divider" /><IconButton icon={RotateCcw} label="Undo" disabled={!room.canDraw || !board.canUndo} onClick={board.undo} /><IconButton icon={Redo2} label="Redo" disabled={!room.canDraw || !board.canRedo} onClick={board.redo} /><span className="control-divider" /><IconButton icon={ArrowDownToLine} label="Export as PNG" disabled={room.access !== 'approved'} onClick={exportBoard} /><IconButton icon={Trash2} label="Clear board" disabled={!room.canDraw} onClick={board.clear} /></div>}
         {presenting && <div className="presentation-badge"><span /> Presentation mode <button type="button" onClick={() => setPresenting(false)}>Exit</button></div>}
         {focused && <div className="focus-exit"><IconButton icon={ArrowRight} label="Exit focus mode" onClick={() => setFocused(false)} /></div>}
       </section>
       {!focused && <aside className={`right-panel ${panelOpen ? 'panel-open' : ''}`}>
         <div className="panel-tabs" role="tablist" aria-label="Board panel"><button className={sideTab === 'people' ? 'selected' : ''} onClick={() => { setSideTab('people'); setPanelOpen(true) }} type="button" role="tab"><Users size={15} /> People</button><button className={sideTab === 'questions' ? 'selected' : ''} onClick={() => { setSideTab('questions'); setPanelOpen(true) }} type="button" role="tab"><Code2 size={15} /> Interview</button><button className={sideTab === 'math' ? 'selected' : ''} onClick={() => { setSideTab('math'); setPanelOpen(true) }} type="button" role="tab"><Calculator size={15} /> Math</button><button className="panel-close" type="button" aria-label="Close panel" onClick={() => setPanelOpen(false)}><X size={15} /></button></div>
         {sideTab === 'people' ? <>
-          <div className="panel-section participants-section"><div className="section-heading"><h2>In this room</h2><span className="count-pill">{room.participants.length}</span></div><div className="participant-list">{room.participants.map((person, index) => <div className="participant-row" key={person.id}><span className="participant-avatar" style={{ backgroundColor: person.color }}>{person.name.slice(0, 1)}</span><div className="participant-info"><strong>{person.name}{person.id === room.socketId ? ' (you)' : ''}</strong><span>{index === 0 ? 'Interviewer' : 'Collaborator'}</span></div>{index === 0 && <span className="host-badge">Host</span>}<span className={`presence-dot ${room.connected ? 'online' : ''}`} /></div>)}</div><button className="invite-link" type="button" onClick={shareRoom}><Plus size={15} /> Invite a participant</button></div>
-          <div className="panel-section timer-section"><div className="section-heading"><div className="heading-with-icon"><Clock3 size={15} /><h2>Interview timer</h2></div><IconButton icon={TimerReset} label="Reset timer" onClick={() => { setTimerRunning(false); setSeconds(25 * 60); room.updateTimer(25 * 60, false) }} /></div><div className="timer-display"><span>{timeLabel}</span><span className="timer-label">{timerRunning ? 'In progress' : 'Ready when you are'}</span></div><div className="timer-actions"><button className="timer-start" type="button" onClick={() => { const next = !timerRunning; setTimerRunning(next); room.updateTimer(seconds, next) }}>{timerRunning ? 'Pause timer' : 'Start timer'}</button><button className="duration-button" type="button" onClick={() => { setTimerRunning(false); setSeconds(45 * 60); room.updateTimer(45 * 60, false) }}>45 min</button></div></div>
+          <div className="panel-section participants-section">
+            <div className="section-heading"><h2>In this room</h2><span className="count-pill">{room.participants.length}</span></div>
+            <div className="participant-list">{room.participants.map((person) => <div className="participant-entry" key={person.id}>
+              <div className="participant-row"><span className="participant-avatar" style={{ backgroundColor: person.color }}>{person.name.slice(0, 1)}</span><div className="participant-info"><strong>{person.name}{person.id === room.socketId ? ' (you)' : ''}</strong><span>{person.isHost ? 'Host' : person.canDraw ? 'Can draw' : 'Can view'}</span></div>{person.isHost && <span className="host-badge">Host</span>}<span className={`presence-dot ${room.connected ? 'online' : ''}`} /></div>
+              {room.isHost && !person.isHost && <div className="participant-controls"><button type="button" onClick={() => room.setDrawPermission(person.participantId, !person.canDraw)}>{person.canDraw ? 'Make viewer' : person.drawRequested ? 'Allow drawing · requested' : 'Allow drawing'}</button><button type="button" onClick={() => room.removeParticipant(person.participantId)}>Remove</button></div>}
+            </div>)}</div>
+            {room.pending.length > 0 && <div className="pending-requests"><strong>Waiting for approval · {room.pending.length}</strong>{room.pending.map((person) => <div className="pending-row" key={person.id}><span>{person.name}</span><button type="button" onClick={() => room.approveParticipant(person.participantId, false)}>View</button><button type="button" onClick={() => room.approveParticipant(person.participantId, true)}>Draw</button></div>)}</div>}
+            {!room.isHost && room.access === 'approved' && room.participants.find((person) => person.participantId === participantId)?.canDraw === false && <button className="invite-link draw-request-button" type="button" onClick={room.requestDraw}>Request drawing permission</button>}
+            {room.isHost && <button className={`invite-link pause-drawing ${room.pausedDrawing ? 'paused' : ''}`} type="button" onClick={() => room.pauseDrawing(!room.pausedDrawing)}>{room.pausedDrawing ? 'Resume drawing for everyone' : 'Pause drawing for everyone'}</button>}
+            <button className="invite-link" type="button" onClick={shareRoom}><Plus size={15} /> Invite a participant</button>
+          </div>
+          <div className="panel-section timer-section"><div className="section-heading"><div className="heading-with-icon"><Clock3 size={15} /><h2>Interview timer</h2></div>{room.isHost && <IconButton icon={TimerReset} label="Reset timer" onClick={() => { setTimerRunning(false); setSeconds(25 * 60); room.updateTimer(25 * 60, false) }} />}</div><div className="timer-display"><span>{timeLabel}</span><span className="timer-label">{timerRunning ? 'In progress' : 'Ready when you are'}</span></div>{room.isHost ? <div className="timer-actions"><button className="timer-start" type="button" onClick={() => { const next = !timerRunning; setTimerRunning(next); room.updateTimer(seconds, next) }}>{timerRunning ? 'Pause timer' : 'Start timer'}</button><button className="duration-button" type="button" onClick={() => { setTimerRunning(false); setSeconds(45 * 60); room.updateTimer(45 * 60, false) }}>45 min</button></div> : <span className="timer-label">The host controls this timer</span>}</div>
           <div className="panel-section question-summary"><div className="section-heading"><div className="heading-with-icon"><Zap size={15} /><h2>Current prompt</h2></div><button className="text-action" type="button" onClick={() => setSideTab('questions')}>Change</button></div><div className="current-question"><span className="question-kicker">{selectedQuestion.type}</span><strong>{selectedQuestion.title}</strong><div><span className="difficulty-dot" />{selectedQuestion.level}<span className="question-time">{selectedQuestion.time}</span></div></div></div>
           <div className="panel-section notes-section"><div className="section-heading"><div className="heading-with-icon"><LockKeyhole size={15} /><h2>Private notes</h2></div><span className="private-tag">Only you</span></div><textarea aria-label="Private interviewer notes" placeholder="Capture your observations..." defaultValue={localStorage.getItem(`liveboard-notes-${roomId}`) || ''} onChange={(event) => localStorage.setItem(`liveboard-notes-${roomId}`, event.target.value)} /></div>
           <div className="panel-footer"><button type="button" className={presenting ? 'footer-action on' : 'footer-action'} onClick={() => setPresenting((value) => !value)}><Presentation size={15} /> {presenting ? 'Stop presenting' : 'Present board'} <span className="laser-dot" /></button><span className="footer-separator" /><IconButton icon={ArrowRight} label="Toggle focus mode" onClick={() => setFocused((value) => !value)} /></div>

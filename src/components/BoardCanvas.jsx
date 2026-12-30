@@ -26,7 +26,7 @@ function BoardElement({ element, onChange, canDrag }) {
   return null
 }
 
-export default function BoardCanvas({ activeTool, brushColor, brushSize, elements, onAdd, onErase, onUpdate, onPointerMove, onViewportChange, remoteCursors, setExportRef }) {
+export default function BoardCanvas({ activeTool, brushColor, brushSize, elements, canDraw = true, onAdd, onErase, onUpdate, onPointerMove, onViewportChange, remoteCursors, setExportRef }) {
   const containerRef = useRef(null)
   const stageRef = useRef(null)
   const draftRef = useRef(null)
@@ -75,6 +75,7 @@ export default function BoardCanvas({ activeTool, brushColor, brushSize, element
   }
   const startDrawing = (event) => {
     if (event.evt.button === 1 || activeTool === 'hand' || spacePressed || activeTool === 'select') return
+    if (!canDraw) return
     const point = getBoardPoint()
     if (!point) return
     if (activeTool === 'text' || activeTool === 'sticky') {
@@ -123,7 +124,7 @@ export default function BoardCanvas({ activeTool, brushColor, brushSize, element
   const panning = activeTool === 'hand' || spacePressed
   return <div ref={containerRef} className={`canvas-container ${panning ? 'is-panning' : ''}`}>
     <Stage ref={stageRef} width={dimensions.width} height={dimensions.height} x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale} draggable={panning} onDragEnd={(event) => { const next = { ...viewport, x: event.target.x(), y: event.target.y() }; setViewport(next); onViewportChange(next) }} onMouseDown={startDrawing} onMouseMove={moveDrawing} onMouseUp={endDrawing} onTouchStart={startDrawing} onTouchMove={moveDrawing} onTouchEnd={endDrawing} onWheel={handleWheel}>
-      <Layer>{elements.map((element) => <BoardElement key={element.id} element={element} onChange={onUpdate} canDrag={activeTool === 'select'} />)}{draft && <BoardElement element={draft} onChange={() => {}} canDrag={false} />}{remoteCursors.map((cursor) => <Group key={cursor.id} x={cursor.x} y={cursor.y} listening={false}><Arrow points={[0, 0, 11, 16]} pointerLength={5} pointerWidth={5} fill={cursor.color} stroke={cursor.color} strokeWidth={2} /><Rect x={12} y={13} width={Math.max(58, cursor.name.length * 7 + 18)} height={22} fill={cursor.color} cornerRadius={4} /><Text x={20} y={17} text={cursor.name} fontSize={11} fill="#fff" /></Group>)}{activeTool === 'laser' && laser && <Circle x={laser.x} y={laser.y} radius={7} fill="#ed5d54" shadowColor="#ed5d54" shadowBlur={12} opacity={0.88} listening={false} />}</Layer>
+      <Layer>{elements.map((element) => <BoardElement key={element.id} element={element} onChange={onUpdate} canDrag={canDraw && activeTool === 'select'} />)}{draft && <BoardElement element={draft} onChange={() => {}} canDrag={false} />}{remoteCursors.map((cursor) => <Group key={cursor.id} x={cursor.x} y={cursor.y} listening={false}><Arrow points={[0, 0, 11, 16]} pointerLength={5} pointerWidth={5} fill={cursor.color} stroke={cursor.color} strokeWidth={2} /><Rect x={12} y={13} width={Math.max(58, cursor.name.length * 7 + 18)} height={22} fill={cursor.color} cornerRadius={4} /><Text x={20} y={17} text={cursor.name} fontSize={11} fill="#fff" /></Group>)}{activeTool === 'laser' && laser && <Circle x={laser.x} y={laser.y} radius={7} fill="#ed5d54" shadowColor="#ed5d54" shadowBlur={12} opacity={0.88} listening={false} />}</Layer>
     </Stage>
     {!elements.length && !draft && <div className="empty-canvas-hint"><div className="hint-icon"><PenLine size={17} /></div><strong>Your canvas is ready</strong><span>Start sketching an idea or invite your team to join.</span></div>}
   </div>

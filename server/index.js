@@ -51,6 +51,7 @@ const roomInput = z.object({
   roomId: z.string().regex(/^[a-zA-Z0-9_-]{4,48}$/),
   name: z.string().trim().min(1).max(40),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  participantId: z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/),
 })
 const elementSchema = z.object({
   id: z.string().min(1).max(80),
@@ -78,6 +79,9 @@ const operationSchema = z.discriminatedUnion('type', [
 ])
 const cursorSchema = z.object({ x: z.number().finite().min(-10000000).max(10000000), y: z.number().finite().min(-10000000).max(10000000) })
 const timerSchema = z.object({ remaining: z.number().int().min(0).max(24 * 60 * 60), running: z.boolean() })
+const participantAction = z.object({ participantId: z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/) })
+const permissionAction = participantAction.extend({ canDraw: z.boolean() })
+const pauseAction = z.object({ paused: z.boolean() })
 const imageDataSchema = z.string().max(5_500_000).regex(/^data:image\/(png|jpeg|webp);base64,/)
 const tutorInput = z.object({ question: z.string().trim().min(1).max(2000), level: z.enum(['Beginner', 'Intermediate', 'Advanced']), imageData: imageDataSchema.optional() })
 const diagramInput = z.object({ imageData: imageDataSchema })
@@ -109,8 +113,20 @@ function demoTutor(question, level, hasImage) {
 }
 
 function getRoom(roomId) {
-  if (!rooms.has(roomId)) rooms.set(roomId, { elements: [], participants: new Map(), timer: { remaining: 1500, running: false, updatedAt: Date.now() } })
+  if (!rooms.has(roomId)) rooms.set(roomId, { elements: [], participants: new Map(), pending: new Map(), hostId: null, pausedDrawing: false, timer: { remaining: 1500, running: false, updatedAt: Date.now() } })
   return rooms.get(roomId)
+}
+
+function roomParticipants(room) {
+  return [...room.participants.values()].map((profile) => ({ ...profile, isHost: profile.participantId === room.hostId }))
+}
+
+function publishRoomManagement(roomId, room) {
+  const management = { participants: roomParticipants(room), pausedDrawing: room.pausedDrawing }
+  io.to(roomId).emit('room:management', management)
+  const host = [...room.participants.values()].find((profile) => profile.participantId === room.hostId)
+  const hostSocket = host && io.sockets.sockets.get(host.id)
+  hostSocket?.emit('room:management', { ...management, pending: [...room.pending.values()] })
 }
 
 function roomTimer(room) {
@@ -233,7 +249,7 @@ app.post('/api/ai/diagram', async (request, response) => {
 app.get('/api/ai/status', (_request, response) => response.json({ configured: Boolean(process.env.AI_API_KEY), model: process.env.AI_API_KEY ? process.env.AI_MODEL || 'gpt-4o-mini' : null }))
 
 app.get('/api/rooms/:roomId', (request, response) => {
-  const parsed = roomInput.safeParse({ roomId: request.params.roomId, name: 'Guest', color: '#5876dc' })
+  const parsed = roomInput.safeParse({ roomId: request.params.roomId, name: 'Guest', color: '#5876dc', participantId: 'guest000' })
   if (!parsed.success) return response.status(400).json({ error: 'Invalid room id' })
   const room = rooms.get(parsed.data.roomId)
   if (!room) return response.status(404).json({ error: 'Room not found' })
@@ -247,15 +263,107 @@ io.on('connection', (socket) => {
     const parsed = roomInput.safeParse(payload)
     if (!parsed.success) return socket.emit('room:error', 'Invalid room details')
     if (socket.data.roomId) leaveRoom(socket)
-    const { roomId, name, color } = parsed.data
+    const { roomId, name, color, participantId } = parsed.data
     const room = getRoom(roomId)
-    if (room.participants.size >= 12) return socket.emit('room:error', 'This room has reached its participant limit')
+    if (room.participants.size + room.pending.size >= 12) return socket.emit('room:error', 'This room has reached its participant limit')
+    if (!room.hostId) room.hostId = participantId
+    const existing = [...room.participants.values()].find((person) => person.participantId === participantId)
+    const profile = { id: socket.id, participantId, name, color, canDraw: participantId === room.hostId || Boolean(existing?.canDraw), drawRequested: false }
     socket.data.roomId = roomId
-    socket.data.profile = { id: socket.id, name, color }
+    socket.data.participantId = participantId
+    socket.data.profile = profile
+    if (participantId !== room.hostId && !existing) {
+      room.pending.set(socket.id, profile)
+      socket.emit('room:access', { status: 'pending' })
+      publishRoomManagement(roomId, room)
+      return
+    }
     socket.join(roomId)
-    room.participants.set(socket.id, socket.data.profile)
-    socket.emit('room:state', { participants: [...room.participants.values()], elements: room.elements, timer: roomTimer(room) })
-    socket.to(roomId).emit('room:participants', [...room.participants.values()])
+    room.participants.set(socket.id, profile)
+    socket.emit('room:access', { status: 'approved' })
+    socket.emit('room:state', { participants: roomParticipants(room), elements: room.elements, timer: roomTimer(room), hostId: room.hostId, pausedDrawing: room.pausedDrawing })
+    publishRoomManagement(roomId, room)
+  })
+
+  socket.on('room:approve', (payload) => {
+    const action = permissionAction.safeParse(payload)
+    if (!action.success) return
+    const { participantId, canDraw } = action.data
+    const roomId = socket.data.roomId
+    const room = rooms.get(roomId)
+    if (!room || socket.data.participantId !== room.hostId || typeof participantId !== 'string' || typeof canDraw !== 'boolean') return
+    const pending = [...room.pending.entries()].find(([, profile]) => profile.participantId === participantId)
+    if (!pending) return
+    const [pendingId, profile] = pending
+    const participantSocket = io.sockets.sockets.get(pendingId)
+    if (!participantSocket) { room.pending.delete(pendingId); publishRoomManagement(roomId, room); return }
+    room.pending.delete(pendingId)
+    profile.canDraw = canDraw
+    participantSocket.data.profile = profile
+    participantSocket.join(roomId)
+    room.participants.set(pendingId, profile)
+    participantSocket.emit('room:access', { status: 'approved' })
+    participantSocket.emit('room:state', { participants: roomParticipants(room), elements: room.elements, timer: roomTimer(room), hostId: room.hostId, pausedDrawing: room.pausedDrawing })
+    publishRoomManagement(roomId, room)
+  })
+
+  socket.on('room:permission', (payload) => {
+    const action = permissionAction.safeParse(payload)
+    if (!action.success) return
+    const { participantId, canDraw } = action.data
+    const roomId = socket.data.roomId
+    const room = rooms.get(roomId)
+    if (!room || socket.data.participantId !== room.hostId || typeof participantId !== 'string' || typeof canDraw !== 'boolean') return
+    const target = [...room.participants.values()].find((profile) => profile.participantId === participantId && participantId !== room.hostId)
+    if (!target) return
+    target.canDraw = canDraw
+    target.drawRequested = false
+    publishRoomManagement(roomId, room)
+  })
+
+  socket.on('room:request-draw', () => {
+    const roomId = socket.data.roomId
+    const room = rooms.get(roomId)
+    const profile = room?.participants.get(socket.id)
+    if (!profile || profile.canDraw || profile.participantId === room.hostId) return
+    profile.drawRequested = true
+    publishRoomManagement(roomId, room)
+  })
+
+  socket.on('room:remove', (payload) => {
+    const action = participantAction.safeParse(payload)
+    if (!action.success) return
+    const { participantId } = action.data
+    const roomId = socket.data.roomId
+    const room = rooms.get(roomId)
+    if (!room || socket.data.participantId !== room.hostId || typeof participantId !== 'string' || participantId === room.hostId) return
+    const targetEntry = [...room.participants.entries()].find(([, profile]) => profile.participantId === participantId)
+    if (targetEntry) {
+      const [targetId] = targetEntry
+      const targetSocket = io.sockets.sockets.get(targetId)
+      targetSocket?.leave(roomId)
+      targetSocket?.emit('room:access', { status: 'denied' })
+      if (targetSocket) targetSocket.data.roomId = null
+      room.participants.delete(targetId)
+    }
+    const pending = [...room.pending.entries()].find(([, profile]) => profile.participantId === participantId)
+    if (pending) {
+      const [pendingId] = pending
+      io.sockets.sockets.get(pendingId)?.emit('room:access', { status: 'denied' })
+      room.pending.delete(pendingId)
+    }
+    publishRoomManagement(roomId, room)
+  })
+
+  socket.on('room:pause-drawing', (payload) => {
+    const action = pauseAction.safeParse(payload)
+    if (!action.success) return
+    const { paused } = action.data
+    const roomId = socket.data.roomId
+    const room = rooms.get(roomId)
+    if (!room || socket.data.participantId !== room.hostId || typeof paused !== 'boolean') return
+    room.pausedDrawing = paused
+    publishRoomManagement(roomId, room)
   })
 
   socket.on('board:operation', (payload) => {
@@ -264,6 +372,8 @@ io.on('connection', (socket) => {
     const parsed = operationSchema.safeParse(payload)
     if (!parsed.success) return socket.emit('room:error', 'Board operation was rejected')
     const room = rooms.get(roomId)
+    const profile = room?.participants.get(socket.id)
+    if (!profile || (!profile.canDraw && socket.data.participantId !== room.hostId) || room.pausedDrawing) return socket.emit('room:error', 'Drawing is currently disabled for you')
     if (parsed.data.type === 'replace' && parsed.data.elements.length > 5000) return socket.emit('room:error', 'Board size limit reached')
     room.elements = applyOperation(room.elements, parsed.data)
     io.to(roomId).emit('board:operation', parsed.data)
@@ -272,14 +382,14 @@ io.on('connection', (socket) => {
   socket.on('cursor:move', (payload) => {
     const roomId = socket.data.roomId
     const parsed = cursorSchema.safeParse(payload)
-    if (!roomId || !parsed.success) return
+    if (!roomId || !parsed.success || !rooms.get(roomId)?.participants.has(socket.id)) return
     socket.to(roomId).volatile.emit('cursor:update', { ...parsed.data, ...socket.data.profile })
   })
 
   socket.on('timer:update', (payload) => {
     const roomId = socket.data.roomId
     const parsed = timerSchema.safeParse(payload)
-    if (!roomId || !parsed.success) return
+    if (!roomId || !parsed.success || socket.data.participantId !== rooms.get(roomId)?.hostId) return
     const room = rooms.get(roomId)
     room.timer = { ...parsed.data, updatedAt: Date.now() }
     io.to(roomId).emit('timer:update', roomTimer(room))
@@ -293,8 +403,9 @@ function leaveRoom(socket) {
   if (!roomId) return
   const room = rooms.get(roomId)
   room?.participants.delete(socket.id)
+  room?.pending.delete(socket.id)
   socket.to(roomId).emit('cursor:leave', socket.id)
-  socket.to(roomId).emit('room:participants', [...(room?.participants.values() || [])])
+  if (room) publishRoomManagement(roomId, room)
   socket.leave(roomId)
   socket.data.roomId = null
 }
