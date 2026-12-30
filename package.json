@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:server": "node server/index.js",
-    "test": "vitest run",
+    "test": "vitest run && node --test server/room.integration.js",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"

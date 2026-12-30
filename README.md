@@ -7,7 +7,8 @@ LiveBoard is a collaborative whiteboard for technical interviews, live discussio
 - Konva canvas with pen, eraser, rectangle, circle, arrow, line, text, and sticky note tools
 - Color and brush size controls, object selection and movement, undo/redo, and clear
 - Pan with the hand tool or Space; zoom with the mouse wheel or zoom controls
-- Shareable room URLs, participant presence, live cursors, and shared countdown timer
+- Shareable room URLs, host approval, participant presence, live cursors, and a shared countdown timer
+- Host-managed view/draw permissions, participant drawing requests, removal, and a room-wide drawing pause
 - DSA and system design question list, private interviewer notes, presentation laser, and focus mode
 - Math workspace with scientific calculations, linear/quadratic solving, graph plotting, searchable KaTeX formulas, and board-ready geometry guides
 - Tutor hints, step-by-step explanations, opt-in board sketches, and review-before-apply diagram proposals
@@ -62,16 +63,16 @@ flowchart LR
   UI -->|HTTP health and room snapshot| Server
 ```
 
-The app shell owns tool selection and interview panels. `BoardCanvas` handles pointer input, viewport transforms, and Konva rendering. `useBoard` applies operations, local autosave, and participant-local undo/redo. `useRoom` owns socket lifecycle, reconnect behavior, presence, cursors, and timer messages. The server validates room profiles, shape payloads, cursor positions, and timer updates before broadcasting room-scoped changes.
+The app shell owns tool selection and interview panels. `BoardCanvas` handles pointer input, viewport transforms, and Konva rendering. `useBoard` applies operations, local autosave, and participant-local undo/redo. `useRoom` owns socket lifecycle, reconnect behavior, presence, permissions, cursors, approvals, and timer messages. The server validates room profiles, shape payloads, participant actions, cursor positions, and timer updates before broadcasting room-scoped changes. New room visitors wait for the host to approve view or draw access.
 
 ## Engineering decisions and MVP limits
 
 - Board changes are small validated operations (add, remove, update, clear, replace), not full canvas snapshots on every pointer movement. A completed stroke is sent as one operation.
 - Undo/redo is local to the participant. It broadcasts inverse board operations so collaborators see the result, while preserving each participant's own history stack.
-- Room state is held in server memory for this MVP. It survives client reconnects while the server is running; browser localStorage restores a user's board between visits and can seed an empty room. A server restart clears the in-memory copy.
+- Room state and permissions are held in server memory for this MVP. They survive client reconnects while the server is running; browser localStorage restores a user's board between visits and the host can seed an empty room. A server restart clears the in-memory copy.
 - Private notes stay in that participant's browser and are never emitted to the room.
 - Shared timer updates are timestamped by the server, so reconnecting participants receive the remaining duration rather than a stale start value.
-- The question list and board title are sample MVP data. Authentication, durable server persistence, permissions by role, and question authoring are follow-on work.
+- The question list and board title are sample MVP data. Authentication, durable server persistence, durable room ownership/permissions, and question authoring are follow-on work.
 
 ## Project map
 
@@ -85,4 +86,5 @@ src/
   App.jsx                       Workspace shell and interview tools
 server/
   index.js                      Express endpoints, AI provider bridge, and Socket.IO room server
+  room.integration.js           Meeting approval and drawing-permission integration test
 ```
