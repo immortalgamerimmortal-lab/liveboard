@@ -11,7 +11,8 @@ import { z } from 'zod'
 const port = Number(process.env.PORT) || 3001
 const app = express()
 const httpServer = createServer(app)
-const io = new Server(httpServer, { cors: { origin: process.env.CLIENT_ORIGIN || '*' } })
+const clientOrigin = process.env.CLIENT_ORIGIN || '*'
+const io = new Server(httpServer, { cors: { origin: clientOrigin } })
 const math = create(all)
 const rooms = new Map()
 const accounts = new Map()
@@ -136,6 +137,15 @@ function applyOperation(elements, operation) {
 
 const standardJsonParser = express.json({ limit: '1mb' })
 const imageJsonParser = express.json({ limit: '6mb' })
+app.use((request, response, next) => {
+  const origin = request.get('origin')
+  if (clientOrigin === '*' || origin === clientOrigin) response.setHeader('Access-Control-Allow-Origin', clientOrigin === '*' ? '*' : origin)
+  if (clientOrigin !== '*' && origin && origin !== clientOrigin) return response.status(403).json({ error: 'Origin not allowed' })
+  response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  if (request.method === 'OPTIONS') return response.sendStatus(204)
+  return next()
+})
 app.use((request, response, next) => (['/api/ai/diagram', '/api/ai/tutor'].includes(request.path) ? imageJsonParser : standardJsonParser)(request, response, next))
 app.post('/api/auth/signup', (request, response) => {
   const parsed = authInput.safeParse(request.body)
